@@ -12,8 +12,14 @@
 """
 
 import ast
+import glob
+import os
 import queue
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -883,6 +889,1367 @@ class AlgorithmStepper:
 
 
 # ---------------------------------------------------------------------------
+# C++ / Java 真执行引擎（检测本机 MinGW / JDK，编译运行插桩源码逐步回放）
+# ---------------------------------------------------------------------------
+
+# 每个 cpp/java 模板一份“插桩源码”：在每条语句前打印
+#   @@STEP <模板显示行号> / 变量快照 / @@END
+# 结束打印 @@DONE result=... / @@END。快照编码：
+#   标量  -> key=3
+#   数组  -> key=[1,3,5]
+#   链表  -> key=<LL>1,2,3（空链 <LL>；None 输出 key=None）
+_CPP_NATIVE_SOURCES = {
+    'C++ - 二分查找': r'''#include <bits/stdc++.h>
+using namespace std;
+
+struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+
+static vector<int> parse_nums(const char* s) {
+    vector<int> v;
+    if (!s || !*s) return v;
+    stringstream ss(s);
+    string item;
+    while (getline(ss, item, ',')) if (!item.empty()) v.push_back(stoi(item));
+    return v;
+}
+static void dump_nums(const vector<int>& v) {
+    cout << "[";
+    for (size_t i = 0; i < v.size(); i++) { if (i) cout << ","; cout << v[i]; }
+    cout << "]";
+}
+static void dump_ll(ListNode* h) {
+    cout << "<LL>";
+    unordered_set<ListNode*> seen;
+    ListNode* p = h;
+    bool first = true;
+    while (p && !seen.count(p)) {
+        seen.insert(p);
+        if (!first) cout << ",";
+        cout << p->val;
+        first = false;
+        p = p->next;
+    }
+}
+static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+
+#define S(n) cout << "@@STEP " << n << "\n"
+#define E cout << "@@END\n"
+#define P cout << "nums="; dump_nums(nums); cout << "\n"
+
+int main(int argc, char** argv) {
+    vector<int> nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();
+    int target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;
+
+    S(2); P; E;
+    int l = 0, r = (int)nums.size() - 1;
+
+    for (;;) {
+        S(3); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; E;
+        if (!(l <= r)) break;
+
+        S(4); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; E;
+        int mid = (l + r) / 2;
+
+        S(5); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; cout << "mid=" << mid << "\n"; E;
+        if (nums[mid] == target) {
+            S(6); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; cout << "mid=" << mid << "\n"; E;
+            cout << "@@DONE result=" << mid << "\n@@END\n";
+            return 0;
+        }
+
+        S(7); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; cout << "mid=" << mid << "\n"; E;
+        if (nums[mid] < target) {
+            S(8); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; cout << "mid=" << mid << "\n"; E;
+            l = mid + 1;
+        } else {
+            S(9); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; cout << "mid=" << mid << "\n"; E;
+            r = mid - 1;
+        }
+    }
+
+    S(13); P; cout << "l=" << l << "\n"; cout << "r=" << r << "\n"; E;
+    cout << "@@DONE result=-1\n@@END\n";
+    return 0;
+}
+''',
+    'C++ - 冒泡排序': r'''#include <bits/stdc++.h>
+using namespace std;
+
+struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+
+static vector<int> parse_nums(const char* s) {
+    vector<int> v;
+    if (!s || !*s) return v;
+    stringstream ss(s);
+    string item;
+    while (getline(ss, item, ',')) if (!item.empty()) v.push_back(stoi(item));
+    return v;
+}
+static void dump_nums(const vector<int>& v) {
+    cout << "[";
+    for (size_t i = 0; i < v.size(); i++) { if (i) cout << ","; cout << v[i]; }
+    cout << "]";
+}
+static void dump_ll(ListNode* h) {
+    cout << "<LL>";
+    unordered_set<ListNode*> seen;
+    ListNode* p = h;
+    bool first = true;
+    while (p && !seen.count(p)) {
+        seen.insert(p);
+        if (!first) cout << ",";
+        cout << p->val;
+        first = false;
+        p = p->next;
+    }
+}
+static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+
+#define S(n) cout << "@@STEP " << n << "\n"
+#define E cout << "@@END\n"
+#define P cout << "nums="; dump_nums(nums); cout << "\n"
+
+int main(int argc, char** argv) {
+    vector<int> nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();
+    int target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;
+
+    S(2); P; E;
+    int n = (int)nums.size();
+
+    for (int i = 0; ; i++) {
+        S(3); P; cout << "n=" << n << "\n"; cout << "i=" << i << "\n"; E;
+        if (!(i < n)) break;
+        for (int j = 0; ; j++) {
+            S(4); P; cout << "n=" << n << "\n"; cout << "i=" << i << "\n"; cout << "j=" << j << "\n"; E;
+            if (!(j < n - i - 1)) break;
+            S(5); P; cout << "n=" << n << "\n"; cout << "i=" << i << "\n"; cout << "j=" << j << "\n"; E;
+            if (nums[j] > nums[j + 1]) {
+                S(6); P; cout << "n=" << n << "\n"; cout << "i=" << i << "\n"; cout << "j=" << j << "\n"; E;
+                swap(nums[j], nums[j + 1]);
+            }
+        }
+    }
+
+    S(10); P; cout << "n=" << n << "\n"; E;
+    cout << "@@DONE result="; dump_nums(nums); cout << "\n@@END\n";
+    return 0;
+}
+''',
+    'C++ - 链表反转': r'''#include <bits/stdc++.h>
+using namespace std;
+
+struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+
+static vector<int> parse_nums(const char* s) {
+    vector<int> v;
+    if (!s || !*s) return v;
+    stringstream ss(s);
+    string item;
+    while (getline(ss, item, ',')) if (!item.empty()) v.push_back(stoi(item));
+    return v;
+}
+static void dump_ll(ListNode* h) {
+    cout << "<LL>";
+    unordered_set<ListNode*> seen;
+    ListNode* p = h;
+    bool first = true;
+    while (p && !seen.count(p)) {
+        seen.insert(p);
+        if (!first) cout << ",";
+        cout << p->val;
+        first = false;
+        p = p->next;
+    }
+}
+static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+
+#define S(n) cout << "@@STEP " << n << "\n"
+#define E cout << "@@END\n"
+#define PL(N, V) cout << N << "="; dump_ll(V); cout << "\n"
+
+int main(int argc, char** argv) {
+    vector<int> nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();
+    int target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;
+    ListNode* head = build_list(nums);
+
+    S(2); PL("head", head); E;
+    ListNode* prev = nullptr;
+
+    S(3); PL("head", head); PL("prev", prev); E;
+    ListNode* cur = head;
+
+    for (;;) {
+        S(4); PL("head", head); PL("prev", prev); PL("cur", cur); E;
+        if (!cur) break;
+
+        S(5); PL("head", head); PL("prev", prev); PL("cur", cur); E;
+        ListNode* nxt = cur->next;
+
+        S(6); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E;
+        cur->next = prev;
+
+        S(7); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E;
+        prev = cur;
+
+        S(8); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E;
+        cur = nxt;
+    }
+
+    S(10); PL("head", head); PL("prev", prev); PL("cur", cur); E;
+    cout << "@@DONE result="; dump_ll(prev); cout << "\n@@END\n";
+    return 0;
+}
+''',
+    'C++ - 合并两个有序链表': r'''#include <bits/stdc++.h>
+using namespace std;
+
+struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+
+static vector<int> parse_nums(const char* s) {
+    vector<int> v;
+    if (!s || !*s) return v;
+    stringstream ss(s);
+    string item;
+    while (getline(ss, item, ',')) if (!item.empty()) v.push_back(stoi(item));
+    return v;
+}
+static void dump_ll(ListNode* h) {
+    cout << "<LL>";
+    unordered_set<ListNode*> seen;
+    ListNode* p = h;
+    bool first = true;
+    while (p && !seen.count(p)) {
+        seen.insert(p);
+        if (!first) cout << ",";
+        cout << p->val;
+        first = false;
+        p = p->next;
+    }
+}
+static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+
+#define S(n) cout << "@@STEP " << n << "\n"
+#define E cout << "@@END\n"
+#define PL(N, V) cout << N << "="; dump_ll(V); cout << "\n"
+
+int main(int argc, char** argv) {
+    vector<int> nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();
+    int target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;
+    vector<int> nums2 = (argc > 3) ? parse_nums(argv[3]) : vector<int>();
+    ListNode* head = build_list(nums);
+    ListNode* head2 = build_list(nums2);
+
+    S(2); PL("head", head); PL("head2", head2); E;
+    ListNode* dummy = new ListNode(0);
+
+    S(3); PL("head", head); PL("head2", head2); PL("dummy", dummy); E;
+    ListNode* cur = dummy;
+
+    for (;;) {
+        S(4); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+        if (!(head && head2)) break;
+
+        S(5); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+        if (head->val <= head2->val) {
+            S(6); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+            cur->next = head;
+            S(7); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+            head = head->next;
+        } else {
+            S(9); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+            cur->next = head2;
+            S(10); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+            head2 = head2->next;
+        }
+        S(12); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+        cur = cur->next;
+    }
+
+    S(14); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+    cur->next = head ? head : head2;
+
+    S(15); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E;
+    cout << "@@DONE result="; dump_ll(dummy->next); cout << "\n@@END\n";
+    return 0;
+}
+''',
+}
+
+_JAVA_NATIVE_SOURCES = {
+    'Java - 二分查找': r'''import java.util.*;
+
+public class Main {
+    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+    static int[] nums = new int[0];
+    static int target = 0;
+    static int[] nums2 = new int[0];
+    static ListNode head, head2;
+
+    static int[] parseNums(String s) {
+        if (s == null || s.isEmpty()) return new int[0];
+        String[] parts = s.split(",");
+        int[] v = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) v[i] = Integer.parseInt(parts[i].trim());
+        return v;
+    }
+    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+    static void dumpNums(int[] v) {
+        System.out.print("[");
+        for (int i = 0; i < v.length; i++) {
+            if (i > 0) System.out.print(",");
+            System.out.print(v[i]);
+        }
+        System.out.print("]");
+    }
+    static void dumpLL(ListNode h) {
+        System.out.print("<LL>");
+        Set<ListNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ListNode p = h;
+        boolean first = true;
+        while (p != null && !seen.contains(p)) {
+            seen.add(p);
+            if (!first) System.out.print(",");
+            System.out.print(p.val);
+            first = false;
+            p = p.next;
+        }
+    }
+    static void S(int n) { System.out.println("@@STEP " + n); }
+    static void E() { System.out.println("@@END"); }
+    static void PN() { System.out.print("nums="); dumpNums(nums); System.out.println(); }
+    static void pl(String name, int v) { System.out.println(name + "=" + v); }
+    static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
+
+    public static void main(String[] args) {
+        nums = (args.length > 0) ? parseNums(args[0]) : new int[0];
+        target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;
+        nums2 = (args.length > 2) ? parseNums(args[2]) : new int[0];
+
+        S(2); PN(); E();
+        int l = 0, r = nums.length - 1;
+
+        for (;;) {
+            S(3); PN(); pl("l", l); pl("r", r); E();
+            if (!(l <= r)) break;
+
+            S(4); PN(); pl("l", l); pl("r", r); E();
+            int mid = (l + r) / 2;
+
+            S(5); PN(); pl("l", l); pl("r", r); pl("mid", mid); E();
+            if (nums[mid] == target) {
+                S(6); PN(); pl("l", l); pl("r", r); pl("mid", mid); E();
+                System.out.println("@@DONE result=" + mid);
+                System.out.println("@@END");
+                return;
+            }
+
+            S(7); PN(); pl("l", l); pl("r", r); pl("mid", mid); E();
+            if (nums[mid] < target) {
+                S(8); PN(); pl("l", l); pl("r", r); pl("mid", mid); E();
+                l = mid + 1;
+            } else {
+                S(9); PN(); pl("l", l); pl("r", r); pl("mid", mid); E();
+                r = mid - 1;
+            }
+        }
+
+        S(13); PN(); pl("l", l); pl("r", r); E();
+        System.out.println("@@DONE result=-1");
+        System.out.println("@@END");
+    }
+}
+''',
+    'Java - 冒泡排序': r'''import java.util.*;
+
+public class Main {
+    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+    static int[] nums = new int[0];
+    static int target = 0;
+    static int[] nums2 = new int[0];
+    static ListNode head, head2;
+
+    static int[] parseNums(String s) {
+        if (s == null || s.isEmpty()) return new int[0];
+        String[] parts = s.split(",");
+        int[] v = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) v[i] = Integer.parseInt(parts[i].trim());
+        return v;
+    }
+    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+    static void dumpNums(int[] v) {
+        System.out.print("[");
+        for (int i = 0; i < v.length; i++) {
+            if (i > 0) System.out.print(",");
+            System.out.print(v[i]);
+        }
+        System.out.print("]");
+    }
+    static void dumpLL(ListNode h) {
+        System.out.print("<LL>");
+        Set<ListNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ListNode p = h;
+        boolean first = true;
+        while (p != null && !seen.contains(p)) {
+            seen.add(p);
+            if (!first) System.out.print(",");
+            System.out.print(p.val);
+            first = false;
+            p = p.next;
+        }
+    }
+    static void S(int n) { System.out.println("@@STEP " + n); }
+    static void E() { System.out.println("@@END"); }
+    static void PN() { System.out.print("nums="); dumpNums(nums); System.out.println(); }
+    static void pl(String name, int v) { System.out.println(name + "=" + v); }
+    static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
+
+    public static void main(String[] args) {
+        nums = (args.length > 0) ? parseNums(args[0]) : new int[0];
+        target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;
+        nums2 = (args.length > 2) ? parseNums(args[2]) : new int[0];
+
+        S(2); PN(); E();
+        int n = nums.length;
+
+        for (int i = 0; ; i++) {
+            S(3); PN(); pl("n", n); pl("i", i); E();
+            if (!(i < n)) break;
+            for (int j = 0; ; j++) {
+                S(4); PN(); pl("n", n); pl("i", i); pl("j", j); E();
+                if (!(j < n - i - 1)) break;
+                S(5); PN(); pl("n", n); pl("i", i); pl("j", j); E();
+                if (nums[j] > nums[j + 1]) {
+                    S(6); PN(); pl("n", n); pl("i", i); pl("j", j); E();
+                    int temp = nums[j];
+                    nums[j] = nums[j + 1];
+                    nums[j + 1] = temp;
+                }
+            }
+        }
+
+        S(10); PN(); pl("n", n); E();
+        System.out.print("@@DONE result="); dumpNums(nums); System.out.println();
+        System.out.println("@@END");
+    }
+}
+''',
+    'Java - 链表反转': r'''import java.util.*;
+
+public class Main {
+    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+    static int[] nums = new int[0];
+    static int target = 0;
+    static int[] nums2 = new int[0];
+    static ListNode head, head2;
+
+    static int[] parseNums(String s) {
+        if (s == null || s.isEmpty()) return new int[0];
+        String[] parts = s.split(",");
+        int[] v = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) v[i] = Integer.parseInt(parts[i].trim());
+        return v;
+    }
+    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+    static void dumpLL(ListNode h) {
+        System.out.print("<LL>");
+        Set<ListNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ListNode p = h;
+        boolean first = true;
+        while (p != null && !seen.contains(p)) {
+            seen.add(p);
+            if (!first) System.out.print(",");
+            System.out.print(p.val);
+            first = false;
+            p = p.next;
+        }
+    }
+    static void S(int n) { System.out.println("@@STEP " + n); }
+    static void E() { System.out.println("@@END"); }
+    static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
+
+    public static void main(String[] args) {
+        nums = (args.length > 0) ? parseNums(args[0]) : new int[0];
+        target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;
+        nums2 = (args.length > 2) ? parseNums(args[2]) : new int[0];
+        head = buildList(nums);
+
+        S(2); PL("head", head); E();
+        ListNode prev = null;
+
+        S(3); PL("head", head); PL("prev", prev); E();
+        ListNode cur = head;
+
+        for (;;) {
+            S(4); PL("head", head); PL("prev", prev); PL("cur", cur); E();
+            if (cur == null) break;
+
+            S(5); PL("head", head); PL("prev", prev); PL("cur", cur); E();
+            ListNode nxt = cur.next;
+
+            S(6); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E();
+            cur.next = prev;
+
+            S(7); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E();
+            prev = cur;
+
+            S(8); PL("head", head); PL("prev", prev); PL("cur", cur); PL("nxt", nxt); E();
+            cur = nxt;
+        }
+
+        S(10); PL("head", head); PL("prev", prev); PL("cur", cur); E();
+        System.out.print("@@DONE result="); dumpLL(prev); System.out.println();
+        System.out.println("@@END");
+    }
+}
+''',
+    'Java - 合并两个有序链表': r'''import java.util.*;
+
+public class Main {
+    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+    static int[] nums = new int[0];
+    static int target = 0;
+    static int[] nums2 = new int[0];
+    static ListNode head, head2;
+
+    static int[] parseNums(String s) {
+        if (s == null || s.isEmpty()) return new int[0];
+        String[] parts = s.split(",");
+        int[] v = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) v[i] = Integer.parseInt(parts[i].trim());
+        return v;
+    }
+    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+    static void dumpLL(ListNode h) {
+        System.out.print("<LL>");
+        Set<ListNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ListNode p = h;
+        boolean first = true;
+        while (p != null && !seen.contains(p)) {
+            seen.add(p);
+            if (!first) System.out.print(",");
+            System.out.print(p.val);
+            first = false;
+            p = p.next;
+        }
+    }
+    static void S(int n) { System.out.println("@@STEP " + n); }
+    static void E() { System.out.println("@@END"); }
+    static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
+
+    public static void main(String[] args) {
+        nums = (args.length > 0) ? parseNums(args[0]) : new int[0];
+        target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;
+        nums2 = (args.length > 2) ? parseNums(args[2]) : new int[0];
+        head = buildList(nums);
+        head2 = buildList(nums2);
+
+        S(2); PL("head", head); PL("head2", head2); E();
+        ListNode dummy = new ListNode(0);
+
+        S(3); PL("head", head); PL("head2", head2); PL("dummy", dummy); E();
+        ListNode cur = dummy;
+
+        for (;;) {
+            S(4); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+            if (!(head != null && head2 != null)) break;
+
+            S(5); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+            if (head.val <= head2.val) {
+                S(6); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+                cur.next = head;
+                S(7); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+                head = head.next;
+            } else {
+                S(9); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+                cur.next = head2;
+                S(10); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+                head2 = head2.next;
+            }
+            S(12); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+            cur = cur.next;
+        }
+
+        S(14); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+        cur.next = (head != null) ? head : head2;
+
+        S(15); PL("head", head); PL("head2", head2); PL("dummy", dummy); PL("cur", cur); E();
+        System.out.print("@@DONE result="); dumpLL(dummy.next); System.out.println();
+        System.out.println("@@END");
+    }
+}
+''',
+}
+
+
+_compiler_cache = {}
+_java_runner_cache = {'checked': False, 'exe': None}
+
+# 常见 JDK 安装位置（Windows），PATH 里的 javapath shim 损坏时也能找到
+_JAVA_CANDIDATE_GLOBS = [
+    r'D:\Java\*\bin\javac.exe',
+    r'C:\Program Files\Java\*\bin\javac.exe',
+    r'C:\Program Files (x86)\Java\*\bin\javac.exe',
+    r'C:\Program Files\Eclipse Adoptium\*\bin\javac.exe',
+    r'C:\Program Files\Microsoft\*\bin\javac.exe',
+]
+
+
+def _probe_tool(exe, arg):
+    try:
+        proc = subprocess.run([exe, arg], capture_output=True, timeout=15)
+        return proc.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _find_compiler(lang):
+    """返回可用的编译器路径；找不到或不可运行返回 None（带缓存）。"""
+    if lang in _compiler_cache:
+        return _compiler_cache[lang]
+    if lang == 'cpp':
+        candidates = [shutil.which('g++')]
+        arg = '--version'
+    else:
+        candidates = [shutil.which('javac')]
+        for pat in _JAVA_CANDIDATE_GLOBS:
+            candidates.extend(glob.glob(pat))
+        arg = '-version'
+    seen = set()
+    for exe in candidates:
+        if not exe or exe in seen:
+            continue
+        seen.add(exe)
+        if _probe_tool(exe, arg):
+            _compiler_cache[lang] = exe
+            return exe
+    _compiler_cache[lang] = None
+    return None
+
+
+def _find_java_runner():
+    """返回可用的 java.exe；优先与 javac 同目录，其次 PATH 与常见目录。"""
+    if _java_runner_cache['checked']:
+        return _java_runner_cache['exe']
+    candidates = []
+    javac = _find_compiler('java')
+    if javac:
+        candidates.append(os.path.join(os.path.dirname(javac), 'java.exe'))
+    candidates.append(shutil.which('java'))
+    for pat in _JAVA_CANDIDATE_GLOBS:
+        candidates.extend(p.replace('javac.exe', 'java.exe')
+                          for p in glob.glob(pat))
+    seen = set()
+    for exe in candidates:
+        if not exe or exe in seen:
+            continue
+        seen.add(exe)
+        if _probe_tool(exe, '-version'):
+            _java_runner_cache['checked'] = True
+            _java_runner_cache['exe'] = exe
+            return exe
+    _java_runner_cache['checked'] = True
+    return None
+
+
+# ---------------------------------------------------------------------------
+# C++ / Java 自定义代码：包装 + 逐行插桩生成完整可回放程序
+# ---------------------------------------------------------------------------
+
+_CPP_PROGRAM_PRE = r'''#include <bits/stdc++.h>
+using namespace std;
+
+struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+
+static vector<int> parse_nums(const char* s) {
+    vector<int> v;
+    if (!s || !*s) return v;
+    stringstream ss(s);
+    string item;
+    while (getline(ss, item, ',')) if (!item.empty()) v.push_back(stoi(item));
+    return v;
+}
+static void dump_nums(const vector<int>& v) {
+    cout << "[";
+    for (size_t i = 0; i < v.size(); i++) { if (i) cout << ","; cout << v[i]; }
+    cout << "]";
+}
+static void dump_ll(ListNode* h) {
+    cout << "<LL>";
+    unordered_set<ListNode*> seen;
+    ListNode* p = h;
+    bool first = true;
+    while (p && !seen.count(p)) {
+        seen.insert(p);
+        if (!first) cout << ",";
+        cout << p->val;
+        first = false;
+        p = p->next;
+    }
+}
+static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+'''
+
+_CPP_LISTNODE_ONLY = r'''struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };
+'''
+
+_CPP_BUILD_ONLY = r'''static ListNode* build_list(const vector<int>& v) {
+    ListNode dummy(0); ListNode* cur = &dummy;
+    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }
+    return dummy.next;
+}
+'''
+
+_JAVA_PROGRAM_PRE = r'''import java.util.*;
+
+public class Main {
+    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+
+    static int[] parseNums(String s) {
+        if (s == null || s.isEmpty()) return new int[0];
+        String[] parts = s.split(",");
+        int[] v = new int[parts.length];
+        for (int i = 0; i < parts.length; i++) v[i] = Integer.parseInt(parts[i].trim());
+        return v;
+    }
+    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+    static void dumpNums(int[] v) {
+        System.out.print("[");
+        for (int i = 0; i < v.length; i++) {
+            if (i > 0) System.out.print(",");
+            System.out.print(v[i]);
+        }
+        System.out.print("]");
+    }
+    static void dumpLL(ListNode h) {
+        System.out.print("<LL>");
+        Set<ListNode> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        ListNode p = h;
+        boolean first = true;
+        while (p != null && !seen.contains(p)) {
+            seen.add(p);
+            if (!first) System.out.print(",");
+            System.out.print(p.val);
+            first = false;
+            p = p.next;
+        }
+    }
+    static void S(int n) { System.out.println("@@STEP " + n); }
+    static void E() { System.out.println("@@END"); }
+    static void PN(String name, int[] v) { System.out.print(name + "="); dumpNums(v); System.out.println(); }
+    static void pl(String name, int v) { System.out.println(name + "=" + v); }
+    static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
+'''
+
+_JAVA_LISTNODE_ONLY = r'''    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }
+'''
+
+_JAVA_BUILD_ONLY = r'''    static ListNode buildList(int[] v) {
+        ListNode dummy = new ListNode(0);
+        ListNode cur = dummy;
+        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }
+        return dummy.next;
+    }
+'''
+
+
+def _classify_param(type_):
+    """参数类型 -> array / ll / scalar。"""
+    t = type_.replace(' ', '')
+    if 'vector' in t or '[]' in t:
+        return 'array'
+    if 'ListNode' in t:
+        return 'll'
+    return 'scalar'
+
+
+def _classify_return(type_):
+    t = type_.replace(' ', '')
+    if t == 'void':
+        return 'void'
+    if 'vector' in t or '[]' in t:
+        return 'array'
+    if 'ListNode' in t:
+        return 'll'
+    return 'int'
+
+
+def _strip_java_modifiers(head):
+    return re.sub(r'\b(public|private|protected|static|final|synchronized|abstract)\b',
+                  '', head).strip()
+
+
+def _parse_signature(lang, code):
+    """返回 (sig_i, brace_i, end_i, ret_type, params[(type,name)]) 或 (None, 错误)。"""
+    m = re.search(r'\bsolve\s*\(', code)
+    if not m:
+        return None, '代码里没有定义 solve 函数'
+    paren_start = m.end() - 1
+    paren_end = code.find(')', paren_start)
+    if paren_end == -1:
+        return None, 'solve 签名不完整（缺少右括号）'
+    line_start = code.rfind('\n', 0, m.start()) + 1
+    sig_line = code[line_start:code.find('\n', m.start())
+                    if code.find('\n', m.start()) != -1 else len(code)]
+    head = code[line_start:m.start()].strip()
+    if lang == 'java':
+        head = _strip_java_modifiers(head)
+    if not head:
+        return None, '无法解析 solve 的返回类型'
+
+    params = []
+    params_str = code[paren_start + 1:paren_end].strip()
+    if params_str:
+        for part in params_str.split(','):
+            part = part.strip()
+            pm = re.match(r'^(.+?)\s+([A-Za-z_]\w*)$', part)
+            if not pm:
+                return None, '无法解析参数：%s' % part
+            params.append((pm.group(1).strip(), pm.group(2)))
+
+    lines = code.split('\n')
+    sig_i = code[:m.start()].count('\n')
+    brace_i = None
+    for j in range(sig_i, len(lines)):
+        if '{' in lines[j]:
+            brace_i = j
+            break
+    if brace_i is None:
+        return None, '找不到 solve 函数体的 {'
+    depth = 0
+    end_i = None
+    for j in range(brace_i, len(lines)):
+        start_col = lines[j].find('{') if j == brace_i else 0
+        for k in range(start_col, len(lines[j])):
+            ch = lines[j][k]
+            if ch == '{':
+                depth += 1
+            elif ch == '}':
+                depth -= 1
+                if depth == 0:
+                    end_i = j
+                    break
+        if end_i is not None:
+            break
+    if end_i is None:
+        return None, '找不到 solve 函数体的 }'
+    return (sig_i, brace_i, end_i, head, params), None
+
+
+def _statement_complete(text):
+    """判断累计的语句文本是否完整（启发式，忽略字符串内的括号）。"""
+    s = text.strip()
+    if not s:
+        return True
+    if s.startswith('//') or s.startswith('#'):
+        return True
+    if s.endswith(','):
+        return False
+    depth = 0
+    for ch in s:
+        if ch == '(' or ch == '[':
+            depth += 1
+        elif ch == ')' or ch == ']':
+            depth -= 1
+    if depth > 0:
+        return False
+    if s.endswith('{'):
+        return True
+    return True
+
+
+def _make_step_lines(lang, lineno, params):
+    if lang == 'cpp':
+        out = ['cout << "@@STEP %d" << "\\n";' % lineno]
+        for _type, name in params:
+            kind = _classify_param(_type)
+            if kind == 'array':
+                out.append('cout << "%s="; dump_nums(%s); cout << "\\n";'
+                           % (name, name))
+            elif kind == 'll':
+                out.append('cout << "%s="; dump_ll(%s); cout << "\\n";'
+                           % (name, name))
+            else:
+                out.append('cout << "%s=" << %s << "\\n";' % (name, name))
+        out.append('cout << "@@END" << "\\n";')
+        return out
+    out = ['S(%d);' % lineno]
+    for _type, name in params:
+        kind = _classify_param(_type)
+        if kind == 'array':
+            out.append('PN("%s", %s);' % (name, name))
+        elif kind == 'll':
+            out.append('PL("%s", %s);' % (name, name))
+        else:
+            out.append('pl("%s", %s);' % (name, name))
+    out.append('E();')
+    return out
+
+
+def _instrument_body(lang, body_lines, first_lineno, params):
+    """在每条语句前插入打印块；返回插桩后的代码行。"""
+    out = []
+    buf = []
+    buf_start = None
+
+    def flush_buf():
+        if buf:
+            out.extend(_make_step_lines(lang, buf_start, params))
+            out.extend(buf)
+            buf.clear()
+
+    for i, raw in enumerate(body_lines):
+        lineno = first_lineno + i
+        s = raw.strip()
+        if not s:
+            out.append(raw)
+            continue
+        if s.startswith('//') or s.startswith('#'):
+            out.append(raw)
+            continue
+        if s.startswith('}') or s == '{':
+            # 跳过纯 } 与 } else / } else if 行：
+            # Java 不允许在 return 后插入不可达语句，这类行不插桩
+            out.append(raw)
+            continue
+        if buf:
+            buf.append(raw)
+            if _statement_complete('\n'.join(buf)):
+                flush_buf()
+        else:
+            if _statement_complete(raw):
+                out.extend(_make_step_lines(lang, lineno, params))
+                out.append(raw)
+            else:
+                buf = [raw]
+                buf_start = lineno
+    if buf:
+        flush_buf()
+    return out
+
+
+def _gen_cpp_main(params, ret_kind):
+    decl = []
+    call_args = []
+    arr_idx = 0
+    ll_idx = 0
+    for _type, name in params:
+        kind = _classify_param(_type)
+        if kind == 'array':
+            src = '__nums' if arr_idx == 0 else '__nums2'
+            decl.append('vector<int> %s = %s;' % (name, src))
+            arr_idx += 1
+        elif kind == 'll':
+            src = '__nums' if ll_idx == 0 else '__nums2'
+            decl.append('ListNode* %s = build_list(%s);' % (name, src))
+            ll_idx += 1
+        else:
+            decl.append('int %s = __target;' % name)
+        call_args.append(name)
+
+    call = 'solve(%s)' % ', '.join(call_args) if call_args else 'solve()'
+    if ret_kind == 'void':
+        tail = ['%s;' % call,
+                'cout << "@@DONE" << "\\n";',
+                'cout << "@@END" << "\\n";']
+    elif ret_kind == 'll':
+        tail = ['ListNode* result = %s;' % call,
+                'cout << "@@DONE result="; dump_ll(result); cout << "\\n";',
+                'cout << "@@END" << "\\n";']
+    elif ret_kind == 'array':
+        tail = ['vector<int> result = %s;' % call,
+                'cout << "@@DONE result="; dump_nums(result); cout << "\\n";',
+                'cout << "@@END" << "\\n";']
+    else:
+        tail = ['int result = %s;' % call,
+                'cout << "@@DONE result=" << result << "\\n";',
+                'cout << "@@END" << "\\n";']
+    return ('int main(int argc, char** argv) {\n'
+            '    vector<int> __nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();\n'
+            '    int __target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;\n'
+            '    vector<int> __nums2 = (argc > 3) ? parse_nums(argv[3]) : vector<int>();\n'
+            + ''.join('    %s\n' % d for d in decl)
+            + ''.join('    %s\n' % t for t in tail)
+            + '    return 0;\n'
+            + '}\n')
+
+
+def _gen_java_main(params, ret_kind):
+    decl = []
+    call_args = []
+    arr_idx = 0
+    ll_idx = 0
+    for _type, name in params:
+        kind = _classify_param(_type)
+        if kind == 'array':
+            src = '__nums' if arr_idx == 0 else '__nums2'
+            decl.append('int[] %s = %s;' % (name, src))
+            arr_idx += 1
+        elif kind == 'll':
+            src = '__nums' if ll_idx == 0 else '__nums2'
+            decl.append('ListNode %s = buildList(%s);' % (name, src))
+            ll_idx += 1
+        else:
+            decl.append('int %s = __target;' % name)
+        call_args.append(name)
+
+    call = 'solve(%s)' % ', '.join(call_args) if call_args else 'solve()'
+    if ret_kind == 'void':
+        tail = ['%s;' % call,
+                'System.out.println("@@DONE");',
+                'System.out.println("@@END");']
+    elif ret_kind == 'll':
+        tail = ['ListNode result = %s;' % call,
+                'System.out.print("@@DONE result="); dumpLL(result); System.out.println();',
+                'System.out.println("@@END");']
+    elif ret_kind == 'array':
+        tail = ['int[] result = %s;' % call,
+                'System.out.print("@@DONE result="); dumpNums(result); System.out.println();',
+                'System.out.println("@@END");']
+    else:
+        tail = ['int result = %s;' % call,
+                'System.out.println("@@DONE result=" + result);',
+                'System.out.println("@@END");']
+    return ('    public static void main(String[] args) {\n'
+            '        int[] __nums = (args.length > 0) ? parseNums(args[0]) : new int[0];\n'
+            '        int __target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;\n'
+            '        int[] __nums2 = (args.length > 2) ? parseNums(args[2]) : new int[0];\n'
+            + ''.join('        %s\n' % d for d in decl)
+            + ''.join('        %s\n' % t for t in tail)
+            + '    }\n'
+            + '}\n')
+
+
+def generate_native_program(lang, code):
+    """把用户 C++/Java 代码包装成可逐步回放的完整程序。
+
+    返回 (source, error)；error 为 None 表示成功。
+    """
+    sig, err = _parse_signature(lang, code)
+    if err:
+        return None, err
+    sig_i, brace_i, end_i, ret_type, params = sig
+
+    lines = code.split('\n')
+    body_lines = lines[brace_i + 1:end_i]
+    first_lineno = brace_i + 2          # 1-based：body 第一行在编辑器中的行号
+    instrumented = _instrument_body(lang, body_lines, first_lineno, params)
+
+    # 组装：solve 前原样 + 插桩 solve + solve 后原样
+    prefix = '\n'.join(lines[:sig_i])
+    suffix = '\n'.join(lines[end_i + 1:])
+    sig_line = lines[sig_i]
+    if lang == 'java' and 'static' not in sig_line.split('(')[0]:
+        sig_line = re.sub(r'^(\s*)([\w\[\]]+\s+solve\s*\()',
+                          r'\1static \2', sig_line)
+    solve_block = []
+    if brace_i == sig_i:
+        # { 与签名同行，签名行本身已含 {
+        solve_block.append(sig_line)
+    else:
+        brace_line = lines[brace_i]
+        solve_block.append(sig_line)
+        solve_block.append(brace_line[:brace_line.find('{') + 1])
+    solve_block.extend(instrumented)
+    solve_block.append('}')
+    solve_part = '\n'.join(solve_block)
+
+    # preamble：避免与用户定义的 ListNode / build_list 重复
+    if lang == 'cpp':
+        pre = _CPP_PROGRAM_PRE
+        if 'struct ListNode' in code or 'class ListNode' in code:
+            pre = pre.replace(
+                'struct ListNode { int val; ListNode* next; ListNode(int v=0, ListNode* n=nullptr) : val(v), next(n) {} };\n\n',
+                '')
+        if 'build_list' in code:
+            pre = pre.replace(
+                'static ListNode* build_list(const vector<int>& v) {\n'
+                '    ListNode dummy(0); ListNode* cur = &dummy;\n'
+                '    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }\n'
+                '    return dummy.next;\n'
+                '}\n', '')
+        main = _gen_cpp_main(params, _classify_return(ret_type))
+        parts = [pre]
+        if prefix.strip():
+            parts.append(prefix + '\n')
+        parts.append(solve_part + '\n')
+        if suffix.strip():
+            parts.append(suffix + '\n')
+        parts.append(main)
+    else:
+        pre = _JAVA_PROGRAM_PRE
+        if 'class ListNode' in code or 'struct ListNode' in code:
+            pre = pre.replace(
+                '    static class ListNode { int val; ListNode next; ListNode(int v) { val = v; } }\n\n',
+                '')
+        if 'buildList' in code:
+            pre = pre.replace(
+                '    static ListNode buildList(int[] v) {\n'
+                '        ListNode dummy = new ListNode(0);\n'
+                '        ListNode cur = dummy;\n'
+                '        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }\n'
+                '        return dummy.next;\n'
+                '    }\n', '')
+        main = _gen_java_main(params, _classify_return(ret_type))
+        parts = [pre]
+        if prefix.strip():
+            parts.append(prefix + '\n')
+        parts.append(solve_part + '\n')
+        if suffix.strip():
+            parts.append(suffix + '\n')
+        parts.append(main)
+    return '\n'.join(parts), None
+
+
+class NativeStepper:
+    """C++ / Java 真执行引擎：编译插桩源码，在后台线程逐行回放输出。"""
+
+    def __init__(self):
+        self.q = queue.Queue()
+        self.stop_flag = threading.Event()
+        self.resume = threading.Event()     # 兼容 App.stop()/on_close() 的调用
+        self.proc = None
+        self.tmpdir = None
+
+    def run(self, lang, nums, target, nums2=None,
+            template_name=None, custom_code=None):
+        try:
+            if custom_code is not None:
+                source, err = generate_native_program(lang, custom_code)
+                if err:
+                    self.q.put({'type': 'error', 'message': err})
+                    return
+            else:
+                sources = (_CPP_NATIVE_SOURCES if lang == 'cpp'
+                           else _JAVA_NATIVE_SOURCES)
+                source = sources.get(template_name)
+                if source is None:
+                    self.q.put({'type': 'error',
+                                'message': '该模板暂无真执行支持'})
+                    return
+            compiler = _find_compiler(lang)
+            if not compiler:
+                self.q.put({'type': 'error',
+                            'message': '未找到 %s，请回退模拟模式'
+                            % ('g++ (MinGW)' if lang == 'cpp' else 'javac (JDK)')})
+                return
+            exe = self._compile(lang, compiler, source)
+            if exe is None:
+                return
+            self._run_process(lang, exe, nums, target, nums2)
+        finally:
+            self._cleanup()
+
+    def _compile(self, lang, compiler, source):
+        self.tmpdir = tempfile.mkdtemp(prefix='algo_viz_native_')
+        try:
+            if lang == 'cpp':
+                src_path = os.path.join(self.tmpdir, 'main.cpp')
+                exe_path = os.path.join(self.tmpdir, 'main.exe')
+                with open(src_path, 'w', encoding='utf-8') as f:
+                    f.write(source)
+                proc = subprocess.run(
+                    [compiler, 'main.cpp', '-O0', '-o', 'main.exe'],
+                    cwd=self.tmpdir, capture_output=True, text=True,
+                    encoding='utf-8', errors='replace', timeout=60)
+            else:
+                src_path = os.path.join(self.tmpdir, 'Main.java')
+                exe_path = 'Main'
+                with open(src_path, 'w', encoding='utf-8') as f:
+                    f.write(source)
+                proc = subprocess.run(
+                    [compiler, 'Main.java'],
+                    cwd=self.tmpdir, capture_output=True, text=True,
+                    encoding='utf-8', errors='replace', timeout=60)
+        except subprocess.TimeoutExpired:
+            self.q.put({'type': 'error', 'message': '编译超时（60 秒）'})
+            return None
+        except OSError as e:
+            self.q.put({'type': 'error', 'message': '编译失败：%s' % e})
+            return None
+        if proc.returncode != 0:
+            self.q.put({'type': 'error',
+                        'message': '编译失败：\n' + proc.stderr[:2000]})
+            return None
+        return exe_path
+
+    def _run_process(self, lang, exe, nums, target, nums2):
+        nums_s = ','.join(map(str, nums))
+        target_s = '' if target is None else str(target)
+        nums2_s = ','.join(map(str, nums2 or []))
+        if lang == 'cpp':
+            cmd = [exe, nums_s, target_s, nums2_s]
+        else:
+            java_exe = _find_java_runner()
+            if not java_exe:
+                self.q.put({'type': 'error',
+                            'message': '未找到可用的 java（JDK 安装不完整？）'})
+                return
+            cmd = [java_exe, '-cp', self.tmpdir, 'Main',
+                   nums_s, target_s, nums2_s]
+        try:
+            self.proc = subprocess.Popen(
+                cmd, cwd=self.tmpdir, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding='utf-8',
+                errors='replace', bufsize=1)
+        except OSError as e:
+            self.q.put({'type': 'error', 'message': '启动失败：%s' % e})
+            return
+        self._parse_output(self.proc)
+
+    def _parse_output(self, proc):
+        mode = None
+        lineno = 0
+        done_text = ''
+        kv_lines = []
+        try:
+            for line in proc.stdout:
+                if self.stop_flag.is_set():
+                    self._kill_proc()
+                    self.q.put({'type': 'stopped'})
+                    return
+                line = line.rstrip('\r\n')
+                if line.startswith('@@STEP '):
+                    mode = 'step'
+                    lineno = int(line[len('@@STEP '):].strip())
+                    kv_lines = []
+                elif line.startswith('@@DONE'):
+                    mode = 'done'
+                    done_text = line[len('@@DONE '):].strip() \
+                        if len(line) > len('@@DONE ') else ''
+                    kv_lines = []
+                elif line == '@@END':
+                    if mode == 'step':
+                        self.q.put({'type': 'line', 'lineno': lineno,
+                                    'vars': self._parse_vars(kv_lines)})
+                    elif mode == 'done':
+                        self.q.put({'type': 'done',
+                                    'result': self._parse_result(done_text),
+                                    'vars': self._parse_vars(kv_lines)})
+                    mode = None
+                    kv_lines = []
+                else:
+                    kv_lines.append(line)
+            proc.wait(timeout=10)
+            err = proc.stderr.read()
+            if proc.returncode != 0:
+                detail = err.strip()[:2000] or '进程退出码 %s' % proc.returncode
+                self.q.put({'type': 'error', 'message': '运行失败：\n' + detail})
+            elif mode is not None:
+                self.q.put({'type': 'error',
+                            'message': '执行输出意外中断（未收到 @@END）'})
+        except Exception as e:
+            if self.stop_flag.is_set():
+                self.q.put({'type': 'stopped'})
+            else:
+                self.q.put({'type': 'error', 'message': '运行失败：%s' % e})
+            self._kill_proc()
+
+    def _parse_vars(self, kv_lines):
+        vars_ = {}
+        for line in kv_lines:
+            if '=' not in line:
+                continue
+            key, val = line.split('=', 1)
+            key, val = key.strip(), val.strip()
+            if val == 'None':
+                vars_[key] = None
+            elif val.startswith('<LL>'):
+                vars_[key] = self._parse_ll(key, val[4:])
+            elif val.startswith('[') and val.endswith(']'):
+                inner = val[1:-1].strip()
+                vars_[key] = [] if not inner \
+                    else [int(x) for x in inner.split(',')]
+            else:
+                try:
+                    vars_[key] = int(val)
+                except ValueError:
+                    vars_[key] = val
+        return vars_
+
+    def _parse_result(self, text):
+        if not text:
+            return None
+        if text.startswith('result='):
+            text = text[len('result='):].strip()
+        if text.startswith('<LL>'):
+            return self._parse_ll('result', text[4:])
+        if text.startswith('[') and text.endswith(']'):
+            inner = text[1:-1].strip()
+            return [] if not inner else [int(x) for x in inner.split(',')]
+        try:
+            return int(text)
+        except ValueError:
+            return text
+
+    @staticmethod
+    def _parse_ll(name, body):
+        values = [int(x) for x in body.split(',') if x.strip() != ''] \
+            if body else []
+        ids = ['%s%d' % (name, i) for i in range(len(values))]
+        return {'__kind__': 'linked_list',
+                'self_id': ids[0] if ids else None,
+                'values': values,
+                'ids': ids,
+                'cycle_to': None}
+
+    def _kill_proc(self):
+        if self.proc is not None and self.proc.poll() is None:
+            try:
+                self.proc.kill()
+            except OSError:
+                pass
+
+    def _cleanup(self):
+        if self.tmpdir and os.path.isdir(self.tmpdir):
+            shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
 # 工具函数：从变量快照里找数组和指针
 # ---------------------------------------------------------------------------
 
@@ -1316,6 +2683,135 @@ class ArrayView:
 
 
 # ---------------------------------------------------------------------------
+# 语法高亮（零依赖：tk.Text tag + 正则按行着色）
+# ---------------------------------------------------------------------------
+
+_SYNTAX_KEYWORDS = {
+    'python': (
+        'False None True and as assert async await break class continue def '
+        'del elif else except finally for from global if import in is lambda '
+        'nonlocal not or pass raise return try while with yield'
+    ),
+    'cpp': (
+        'alignas alignof and asm auto bitand bitor bool break case catch char '
+        'class const constexpr continue decltype default define delete do '
+        'double else enum explicit extern false float for friend goto if '
+        'include inline int long mutable namespace new noexcept not nullptr '
+        'operator or private protected public register return short signed '
+        'sizeof static struct swap switch template this throw true try typedef '
+        'typeid typename union unsigned using vector virtual void volatile '
+        'wchar_t while xor NULL size_t string'
+    ),
+    'java': (
+        'abstract assert boolean break byte case catch char class const '
+        'continue default do double else enum extends final finally float for '
+        'goto if implements import instanceof int interface long native new '
+        'package private protected public return short static strictfp super '
+        'switch synchronized this throw throws transient try void volatile '
+        'while true false null String Integer List ArrayList Arrays System'
+    ),
+}
+
+_SYNTAX_BUILTINS = {
+    'python': (
+        'abs all any bool dict enumerate filter float format frozenset input '
+        'int len list map max min next print range reversed round set sorted '
+        'str sum tuple type zip'
+    ),
+    'cpp': '',
+    'java': '',
+}
+
+
+def _build_syntax_pattern(lang):
+    """按语言构建组合正则；组名即 tag 名，匹配顺序即优先级。"""
+    kws = '|'.join(sorted(_SYNTAX_KEYWORDS[lang].split(),
+                          key=len, reverse=True))
+    bts = '|'.join(sorted(_SYNTAX_BUILTINS[lang].split(),
+                          key=len, reverse=True))
+
+    if lang == 'python':
+        preproc = r''
+        comment = r'(?P<comment>\#[^\n]*)'
+        string = (r'(?P<string>""".*?"""|\'\'\'.*?\'\'\'|'
+                  r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')')
+    elif lang == 'cpp':
+        preproc = r'(?P<preprocessor>^\s*\#[^\n]*)'
+        comment = r'(?P<comment>//[^\n]*|/\*.*?\*/)'
+        string = r'(?P<string>"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+    else:  # java
+        preproc = r''
+        comment = r'(?P<comment>//[^\n]*|/\*.*?\*/)'
+        string = r'(?P<string>"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\')'
+
+    number = r'(?P<number>\b0[xX][0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b)'
+    keyword = r'(?P<keyword>\b(?:%s)\b)' % kws if kws else r'(?P<keyword>$)'
+    builtin = r'(?P<builtin>\b(?:%s)\b)' % bts if bts else r'(?P<builtin>$)'
+    funcname = r'(?P<funcname>\b[A-Za-z_]\w*(?=\s*\())'
+
+    parts = [p for p in (preproc, comment, string, number, keyword,
+                         builtin, funcname) if p]
+    return re.compile('|'.join(parts))
+
+
+_SYNTAX_PATTERNS = {lang: _build_syntax_pattern(lang)
+                    for lang in _SYNTAX_KEYWORDS}
+
+_SYNTAX_TAGS = {
+    'comment':      {'foreground': '#8c8c8c'},
+    'string':       {'foreground': '#067d17'},
+    'number':       {'foreground': '#1750eb'},
+    'keyword':      {'foreground': '#0033b3'},
+    'builtin':      {'foreground': '#00627a'},
+    'funcname':     {'foreground': '#7a3e9d'},
+    'preprocessor': {'foreground': '#9c640c'},
+}
+
+
+def infer_lang_from_path(path):
+    """按文件扩展名推断语言；未知时按 Python 规则执行。"""
+    ext = path.rsplit('.', 1)[-1].lower() if '.' in path else ''
+    if ext in ('c', 'cc', 'cpp', 'cxx', 'h', 'hpp'):
+        return 'cpp'
+    if ext == 'java':
+        return 'java'
+    return 'python'
+
+
+class SyntaxHighlighter:
+    """给代码编辑器加语法 tag；只做单行级匹配（跨行三引号/块注释视为普通文本）。"""
+
+    def __init__(self, text_widget):
+        self.text = text_widget
+        self._configure_tags()
+
+    def _configure_tags(self):
+        for name, opts in _SYNTAX_TAGS.items():
+            self.text.tag_config('syn_' + name, **opts)
+
+    def _clear(self):
+        for name in _SYNTAX_TAGS:
+            self.text.tag_remove('syn_' + name, '1.0', 'end')
+
+    def apply(self, lang):
+        self._clear()
+        pattern = _SYNTAX_PATTERNS.get(lang)
+        if pattern is None:
+            return
+        text = self.text.get('1.0', 'end-1c')
+        if len(text) > 200000:      # 超大文件跳过，避免卡 UI
+            return
+        for line_no, line in enumerate(text.split('\n'), start=1):
+            for m in pattern.finditer(line):
+                tag = m.lastgroup
+                if not tag:
+                    continue
+                self.text.tag_add('syn_' + tag,
+                                  '%d.%d' % (line_no, m.start()),
+                                  '%d.%d' % (line_no, m.end()))
+
+
+# ---------------------------------------------------------------------------
 # 主程序
 # ---------------------------------------------------------------------------
 
@@ -1337,6 +2833,9 @@ class App:
         self.current_template = None
         self.current_path = None
         self.line_map = None
+        self.current_lang = 'python'
+        self.current_lineno = 1
+        self.highlight_job = None
 
         self.nums_var = tk.StringVar()
         self.nums2_var = tk.StringVar()
@@ -1345,6 +2844,7 @@ class App:
         self.status_var = tk.StringVar(value='就绪')
 
         self._build_ui()
+        self.highlighter = SyntaxHighlighter(self.code_text)
         self.load_template('Python - 二分查找')
 
     # ---------------- UI 搭建 ----------------
@@ -1467,6 +2967,7 @@ class App:
 
         self.code_text.bind('<MouseWheel>', self._on_mousewheel)
         self.line_text.bind('<MouseWheel>', self._on_mousewheel)
+        self.code_text.bind('<<Modified>>', self._on_code_modified)
 
         # 右：输出
         out_frame = ttk.LabelFrame(right, text='输出', padding=4)
@@ -1495,6 +2996,7 @@ class App:
         self.code_text.insert('1.0', text)
         self._update_line_numbers()
         self.code_text.edit_reset()
+        self.apply_syntax_highlight()
 
     def _update_line_numbers(self):
         n = int(self.code_text.index('end-1c').split('.')[0])
@@ -1505,6 +3007,7 @@ class App:
         self.line_text.config(state='disabled')
 
     def highlight_line(self, lineno):
+        self.current_lineno = lineno
         self._update_line_numbers()
         for txt in (self.code_text, self.line_text):
             txt.tag_remove('current', '1.0', 'end')
@@ -1512,6 +3015,34 @@ class App:
                 txt.tag_add('current', '%d.0' % lineno,
                             '%d.0' % (lineno + 1))
                 txt.see('%d.0' % lineno)
+
+    # ---------------- 语法高亮 ----------------
+
+    def set_language(self, lang):
+        self.current_lang = lang
+        self.apply_syntax_highlight()
+
+    def _on_code_modified(self, _event=None):
+        if not self.code_text.edit_modified():
+            return
+        self.code_text.edit_modified(False)
+        if self.highlight_job is not None:
+            self.root.after_cancel(self.highlight_job)
+        self.highlight_job = self.root.after_idle(self.apply_syntax_highlight)
+
+    def apply_syntax_highlight(self):
+        self.highlight_job = None
+        self.highlighter.apply(self.current_lang)
+        self._reapply_current_tag()
+
+    def _reapply_current_tag(self):
+        """重加当前行高亮（不滚动），避免语法 tag 覆盖运行高亮。"""
+        for txt in (self.code_text, self.line_text):
+            txt.tag_remove('current', '1.0', 'end')
+        if self.current_lineno >= 1:
+            for txt in (self.code_text, self.line_text):
+                txt.tag_add('current', '%d.0' % self.current_lineno,
+                            '%d.0' % (self.current_lineno + 1))
 
     def _on_code_scroll(self, first, last):
         self.code_scroll.set(first, last)
@@ -1531,6 +3062,8 @@ class App:
 
     def load_template(self, name):
         meta = TEMPLATES[name]
+        lang = meta.get('lang', 'python')
+        self.current_lang = lang
         self.set_code(meta['code'].strip() + '\n')
         self.nums_var.set(meta['nums'])
         self.nums2_var.set(meta.get('nums2', ''))
@@ -1539,13 +3072,17 @@ class App:
         self.current_path = None
         self.line_map = meta.get('line_map')
         self.template_combo.set(name)
-        lang = meta.get('lang', 'python')
-        mode_text = '真执行' if lang == 'python' else '模拟模式'
         if lang == 'python':
+            mode_text = '真执行'
             frame_text = ('代码（可修改：定义 solve 逐步执行该函数；'
                           '不定义 solve 则逐步执行整个文件）')
+        elif _find_compiler(lang):
+            mode_text = '真执行（编译运行）'
+            frame_text = ('代码（%s 真执行：已检测到编译器，将编译运行模板内置源码；'
+                          '改代码不会改变步骤）' % lang.upper())
         else:
-            frame_text = ('代码（%s 模拟模式：按内置演示逻辑执行，'
+            mode_text = '模拟模式'
+            frame_text = ('代码（%s 模拟模式：未检测到编译器，按内置演示逻辑执行；'
                           '改代码不会改变步骤）' % lang.upper())
         self.code_frame.config(text=frame_text)
         self.root.title('算法可视化 — %s' % name)
@@ -1592,6 +3129,7 @@ class App:
         except OSError as e:
             messagebox.showerror('打开失败', str(e))
             return
+        self.set_language(infer_lang_from_path(path))
         self.set_code(content)
         self.current_path = path
         self.current_template = None
@@ -1632,16 +3170,9 @@ class App:
                 messagebox.showerror('提示', '代码为空，请输入要运行的 Python 代码')
                 return
         else:
-            # 模拟模式：执行内置等价脚本，代码编辑器只负责显示对应语言
+            # cpp/java：优先真执行（检测到编译器时），否则回退模拟模式
             exec_code = meta['python_ref']
             self.line_map = meta.get('line_map')
-            if code.strip() != meta['code'].strip():
-                if not messagebox.askyesno(
-                        '模拟模式',
-                        '当前是 %s 模拟模式：演示步骤按内置逻辑执行，'
-                        '你对代码的修改不会改变执行过程。\n\n继续运行吗？'
-                        % lang.upper()):
-                    return
         nums = parse_nums(self.nums_var.get())
         if nums is None:
             messagebox.showerror('提示',
@@ -1668,9 +3199,20 @@ class App:
         self.step_count = 0
         self.current_vars = None
         self._clear_log()
+        if lang != 'python' and _find_compiler(lang):
+            self._start_native(lang, code, meta, nums, target, nums2)
+            return
         if lang != 'python':
-            self.log('[模拟模式] 正在演示 %s（执行内置等价脚本）'
-                     % self.current_template)
+            self.log('[模拟模式] 未检测到 %s，使用内置等价脚本演示 %s'
+                     % ('g++ (MinGW)' if lang == 'cpp' else 'javac (JDK)',
+                        self.current_template))
+            if code.strip() != meta['code'].strip():
+                if not messagebox.askyesno(
+                        '模拟模式',
+                        '当前是 %s 模拟模式：演示步骤按内置逻辑执行，'
+                        '你对代码的修改不会改变执行过程。\n\n继续运行吗？'
+                        % lang.upper()):
+                    return
         self.log('[开始] 正在运行...')
         self.highlight_line(1)
         self.stepper = AlgorithmStepper()
@@ -1679,6 +3221,37 @@ class App:
         self.thread = threading.Thread(
             target=self.stepper.run,
             args=(exec_code, nums, target, setup, entry, nums2),
+            daemon=True)
+        self.thread.start()
+        self._schedule_poll()
+
+    def _start_native(self, lang, code, meta, nums, target, nums2):
+        """启动 C++/Java 真执行：内置模板用插桩源码，改动代码用自定义生成。"""
+        template_code = meta['code'].strip()
+        custom = None
+        tname = None
+        if code.strip() != template_code:
+            if not code.strip():
+                messagebox.showerror('提示',
+                                     '代码为空，请输入要运行的 %s 代码'
+                                     % lang.upper())
+                return
+            custom = code
+        else:
+            tname = self.current_template
+        self.line_map = None
+        tool = 'g++ (MinGW)' if lang == 'cpp' else 'javac (JDK)'
+        what = self.current_template if tname else '自定义代码'
+        self.log('[真执行] 检测到 %s，正在编译运行 %s' % (tool, what))
+        self.log('[开始] 正在运行...')
+        self.highlight_line(1)
+        self.stepper = NativeStepper()
+        self.running = True
+        self.set_buttons_running(True)
+        self.thread = threading.Thread(
+            target=self.stepper.run,
+            args=(lang, nums, target, nums2),
+            kwargs={'template_name': tname, 'custom_code': custom},
             daemon=True)
         self.thread.start()
         self._schedule_poll()
