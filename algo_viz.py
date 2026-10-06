@@ -236,6 +236,18 @@ def solve(nums, target):
     return nums
 ''',
     },
+    'Python - 斐波那契': {
+        'lang': 'python',
+        'nums': '',
+        'target': '6',
+        'setup': '',
+        'entry': 'solve(int(target))',
+        'code': '''def solve(n):
+    if n <= 1:
+        return n
+    return solve(n - 1) + solve(n - 2)
+''',
+    },
     'C++ - 二分查找': {
         'lang': 'cpp',
         'nums': '1 3 5 7 9 11 13 15',
@@ -699,6 +711,7 @@ class AlgorithmStepper:
         self.paused = threading.Event()  # 已暂停、等待放行的信号
         self.stop_flag = threading.Event()
         self.code_obj = None
+        self.call_stack = []             # 递归调用栈（仅 solve 模式）
 
     def run(self, code, nums, target, setup=None,
             entry=None, nums2=None):
@@ -761,21 +774,34 @@ class AlgorithmStepper:
 
         self.code_obj = fn.__code__
         old_trace = sys.gettrace()
+        self.call_stack = []
 
         def tracer(frame, event, arg):
             if frame.f_code is self.code_obj:
                 if self.stop_flag.is_set():
                     raise _StopExecution()
-                if event == 'line':
+                if event == 'call':
+                    # 记录递归调用栈帧（参数快照）
+                    argcount = frame.f_code.co_argcount
+                    args = self._snapshot_mapping({
+                        name: frame.f_locals.get(name)
+                        for name in frame.f_code.co_varnames[:argcount]
+                    })
+                    self.call_stack.append({'args': args})
+                elif event == 'line':
                     self._pause(frame)
                 elif event == 'return':
-                    result = arg
-                    if _is_listnode(result):
-                        result = _serialize_listnode(result)
-                    self.q.put({'type': 'done',
-                                'result': result,
-                                'vars': self._snapshot_vars(frame)})
-                    return None
+                    if self.call_stack:
+                        self.call_stack.pop()
+                    # 只有最外层 solve 返回才放 done 事件（递归内层 return 不放）
+                    if not self.call_stack:
+                        result = arg
+                        if _is_listnode(result):
+                            result = _serialize_listnode(result)
+                        self.q.put({'type': 'done',
+                                    'result': result,
+                                    'vars': self._snapshot_vars(frame)})
+                        return None
             return tracer
 
         sys.settrace(tracer)
@@ -856,9 +882,12 @@ class AlgorithmStepper:
                     'vars': self._snapshot_mapping(env)})
 
     def _pause(self, frame):
-        self.q.put({'type': 'line',
-                    'lineno': frame.f_lineno,
-                    'vars': self._snapshot_vars(frame)})
+        evt = {'type': 'line',
+               'lineno': frame.f_lineno,
+               'vars': self._snapshot_vars(frame)}
+        if self.call_stack:
+            evt['call_stack'] = [dict(f) for f in self.call_stack]
+        self.q.put(evt)
         self.paused.set()           # 通知 GUI：已经暂停，等待放行
         self.resume.wait()          # 阻塞，直到 GUI 点“下一步”
         self.resume.clear()

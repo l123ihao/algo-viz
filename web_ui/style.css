@@ -77,6 +77,7 @@ body {
 .btn:disabled { opacity: .4; cursor: not-allowed; }
 .btn-primary { background: linear-gradient(135deg, var(--primary), var(--primary-2)); border: none; font-weight: 600; }
 .btn-danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.5); }
+.btn-xs { padding: 4px 10px; font-size: 11px; border-radius: 6px; }
 .speed { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .speed input { accent-color: var(--primary); }
 .status { font-size: 13px; color: var(--muted); min-width: 150px; text-align: right; }

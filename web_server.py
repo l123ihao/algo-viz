@@ -49,6 +49,8 @@ def _collect_events(session):
         if item['type'] == 'line':
             item['render'] = algo_viz.build_render_state(vars_, set())
             item['variables'] = _variables(vars_)
+            if 'call_stack' in item:
+                item['render']['call_stack'] = item['call_stack']
         elif item['type'] == 'done':
             highlight = set()
             result = item.get('result')

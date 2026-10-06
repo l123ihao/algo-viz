@@ -29,9 +29,13 @@ const els = {
   target: document.getElementById('target'),
   nums2: document.getElementById('nums2'),
   btnRun: document.getElementById('btn-run'),
+  btnBack: document.getElementById('btn-back'),
   btnStep: document.getElementById('btn-step'),
   btnPlay: document.getElementById('btn-play'),
   btnStop: document.getElementById('btn-stop'),
+  btnRandNums: document.getElementById('btn-rand-nums'),
+  btnRandTarget: document.getElementById('btn-rand-target'),
+  btnRandNums2: document.getElementById('btn-rand-nums2'),
   status: document.getElementById('status'),
   canvas: document.getElementById('canvas'),
   floatLines: document.getElementById('float-lines'),
@@ -72,6 +76,40 @@ function setButtons(running) {
   els.btnStep.disabled = !running;
   els.btnPlay.disabled = !running;
   els.btnStop.disabled = !running;
+  updateBackButton();
+}
+function updateBackButton() {
+  const run = state.run;
+  els.btnBack.disabled = !(run && run.cursor > 0);
+}
+
+/* ================= 随机数据生成 ================= */
+function randInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+function genRandomNums(count) {
+  count = count || randInt(6, 10);
+  const arr = [];
+  for (let i = 0; i < count; i++) arr.push(randInt(1, 99));
+  return arr;
+}
+function fillRandNums(inputEl) {
+  const arr = genRandomNums();
+  inputEl.value = arr.join(' ');
+  log('[随机] 生成数组：' + arr.join(' '), 'ok');
+}
+function fillRandTarget() {
+  const numsStr = els.nums.value.trim();
+  if (!numsStr) { fillRandNums(els.nums); }
+  const arr = els.nums.value.trim().split(/\s+/).map(Number).filter((n) => !isNaN(n));
+  if (!arr.length) { els.target.value = String(randInt(1, 99)); return; }
+  // 50% 概率从数组里选（保证能找到），50% 随机
+  if (Math.random() < 0.5) {
+    els.target.value = String(arr[randInt(0, arr.length - 1)]);
+  } else {
+    els.target.value = String(randInt(1, 99));
+  }
+  log('[随机] target = ' + els.target.value, 'ok');
 }
 
 /* ================= 模板列表 ================= */
@@ -203,23 +241,68 @@ function renderEvent(evt) {
     const lineno = state.run && state.run.line_map
       ? (state.run.line_map[evt.lineno] || evt.lineno) : evt.lineno;
     highlightCodeLine(lineno);
-    setStatus('第 ' + evt.seq + ' 步 — 黄色高亮行 = 下一步将要执行');
+    setStatus('第 ' + (evt.seq + 1) + ' 步 — 黄色高亮行 = 下一步将要执行');
   }
 }
 
 function renderState(st) {
   clearSvg();
   els.floatLines.textContent = (st.float_lines || []).join('    ');
+  const hasCallStack = st.call_stack && st.call_stack.length;
+  const viewBottom = hasCallStack ? 330 : 420;
   if (st.kind === 'array') renderArray(st.arr, st.pointers, st.highlight, 40);
   else if (st.kind === 'linked_list') renderChains(st.chains, st.pointers, false);
   else if (st.kind === 'linked_list_two') renderChains(st.chains, st.pointers, true);
-  else if (st.kind === 'stack') renderStack(st.stack, 420);
+  else if (st.kind === 'stack') renderStack(st.stack, viewBottom - 30);
   else if (st.kind === 'array_stack') {
     renderArray(st.arr, st.pointers, st.highlight, 20);
-    renderStack(st.stack, 420, 220);
+    renderStack(st.stack, viewBottom - 30, 220);
   } else {
     els.canvas.appendChild(svgEl('text', { x: 410, y: 210, 'text-anchor': 'middle', fill: '#7c8db0', 'font-size': 16 }, '当前没有可绘制的数组 / 链表 / 栈'));
   }
+  if (hasCallStack) renderCallStack(st.call_stack, viewBottom);
+}
+
+function renderCallStack(callStack, yTop) {
+  const n = callStack.length;
+  els.canvas.appendChild(svgEl('text', {
+    x: 20, y: yTop + 6, 'text-anchor': 'start',
+    fill: '#7c8db0', 'font-size': 12, 'font-weight': 'bold',
+  }, '递归调用栈（深度 ' + n + '，栈顶在右）'));
+  const frameH = 44;
+  const frameY = yTop + 14;
+  const maxFrames = 12;
+  const display = callStack.slice(-maxFrames);
+  const frameW = Math.min(120, Math.max(56, (780) / display.length));
+  const gap = 6;
+  const totalW = display.length * frameW + (display.length - 1) * gap;
+  const x0 = Math.max(20, (820 - totalW) / 2);
+  display.forEach((frame, i) => {
+    const x = x0 + i * (frameW + gap);
+    const isTop = i === display.length - 1;
+    const args = frame.args || {};
+    const argStr = Object.keys(args).map((k) => k + '=' + JSON.stringify(args[k])).join(', ');
+    els.canvas.appendChild(svgEl('rect', {
+      x, y: frameY, width: frameW, height: frameH, rx: 6,
+      fill: isTop ? '#1a3a5c' : '#0f1729',
+      stroke: isTop ? '#4fc3f7' : '#2c3d61', 'stroke-width': 2,
+    }));
+    els.canvas.appendChild(svgEl('text', {
+      x: x + frameW / 2, y: frameY + 18, 'text-anchor': 'middle',
+      fill: isTop ? '#4fc3f7' : '#7c8db0', 'font-size': 10, 'font-family': 'Consolas', 'font-weight': 'bold',
+    }, 'solve'));
+    const text = argStr.length > 14 ? argStr.substring(0, 13) + '…' : argStr;
+    els.canvas.appendChild(svgEl('text', {
+      x: x + frameW / 2, y: frameY + 34, 'text-anchor': 'middle',
+      fill: '#dbe4f3', 'font-size': 11, 'font-family': 'Consolas',
+    }, text || '()'));
+    if (isTop) {
+      els.canvas.appendChild(svgEl('text', {
+        x: x + frameW / 2, y: frameY - 4, 'text-anchor': 'middle',
+        fill: '#4fc3f7', 'font-size': 10, 'font-weight': 'bold',
+      }, '▲ 当前'));
+    }
+  });
 }
 
 function renderArray(arr, pointers, highlight, yTop) {
@@ -417,7 +500,7 @@ function renderVars(vars) {
   }
 }
 
-/* ================= 运行控制 ================= */
+/* ================= 运行控制（cursor + allEvents，支持回退） ================= */
 async function runCode() {
   if (state.run && !state.run.finished) {
     log('正在运行中，请先停止', 'err');
@@ -436,7 +519,8 @@ async function runCode() {
   if (res.error) { log(res.error, 'err'); setStatus('运行出错'); return; }
   state.run = {
     run_id: res.run_id, mode: res.mode, line_map: res.line_map,
-    lastSeq: -1, queue: [], finished: false, autoFirst: true,
+    allEvents: [], cursor: -1, lastSeq: -1,
+    finished: false, autoFirst: true,
   };
   setButtons(true);
   setStatus('运行中…');
@@ -452,63 +536,100 @@ async function pollEvents() {
     data = await api('/api/events?run_id=' + run.run_id + '&after=' + run.lastSeq);
   } catch (e) { return; }
   if (data.events && data.events.length) {
-    run.queue.push(...data.events);
+    run.allEvents.push(...data.events);
     run.lastSeq = data.next_after;
-    if (run.autoFirst && run.queue.length) {
+    if (run.autoFirst && run.allEvents.length) {
       run.autoFirst = false;
-      playNextEvent();
+      advanceCursor();
     }
   }
   if (data.finished) run.finished = true;
   else if (!run.finished) setTimeout(pollEvents, 120);
 }
 
-function playNextEvent() {
-  const run = state.run;
-  if (!run) return;
-  if (!run.queue.length) {
-    if (run.finished) finishRun();
-    return;
-  }
-  const evt = run.queue.shift();
-  renderEvent(evt);
+function logEvent(evt) {
   if (evt.type === 'line') {
-    log('[第 ' + evt.seq + ' 步] 高亮第 ' + evt.lineno + ' 行');
+    log('[第 ' + (evt.seq + 1) + ' 步] 高亮第 ' + evt.lineno + ' 行');
   } else if (evt.type === 'done') {
     const r = evt.result;
     log('[完成] ' + (r === null || r === undefined ? '执行完成' : '返回值 = ' + JSON.stringify(r)), 'ok');
     setStatus(r === null || r === undefined ? '执行完成' : '执行完成，返回值 = ' + JSON.stringify(r));
-    finishRun();
   } else if (evt.type === 'error') {
     log('[出错] ' + evt.message, 'err');
     setStatus('运行出错');
-    finishRun();
   } else if (evt.type === 'stopped') {
     log('[停止] 已手动停止');
     setStatus('已停止');
+  }
+}
+
+function advanceCursor() {
+  const run = state.run;
+  if (!run) return;
+  if (run.cursor >= run.allEvents.length - 1) {
+    if (run.finished) finishRun();
+    return;
+  }
+  run.cursor++;
+  const evt = run.allEvents[run.cursor];
+  renderEvent(evt);
+  logEvent(evt);
+  updateBackButton();
+  if (evt.type === 'done' || evt.type === 'error' || evt.type === 'stopped') {
     finishRun();
+  }
+}
+
+function stepBack() {
+  const run = state.run;
+  if (!run || run.cursor <= 0) return;
+  // 回退时停止自动播放
+  stopPlay();
+  run.cursor--;
+  const evt = run.allEvents[run.cursor];
+  renderEvent(evt);
+  logEvent(evt);
+  setStatus('已回退到第 ' + (run.cursor + 1) + ' 步（共 ' + run.allEvents.length + ' 步）');
+  updateBackButton();
+  // 回退后，如果还没执行完，允许继续下一步
+  if (!run.finished || run.cursor < run.allEvents.length - 1) {
+    els.btnStep.disabled = false;
+    els.btnPlay.disabled = false;
   }
 }
 
 async function stepOnce() {
   const run = state.run;
   if (!run) return;
-  if (run.finished) { if (run.queue.length) playNextEvent(); return; }
-  if (run.mode === 'python' && !run.queue.length) {
+  // 还有未显示的事件，直接推进
+  if (run.cursor < run.allEvents.length - 1) {
+    advanceCursor();
+    return;
+  }
+  // 没有更多事件了
+  if (run.finished) { finishRun(); return; }
+  // python 模式需要 step 放行一行
+  if (run.mode === 'python') {
     await api('/api/step', { run_id: run.run_id });
-    for (let i = 0; i < 24 && !run.queue.length && !run.finished; i++) {
+    for (let i = 0; i < 24 && run.cursor >= run.allEvents.length - 1 && !run.finished; i++) {
       await sleep(50);
       await pollEvents();
     }
+    if (run.cursor < run.allEvents.length - 1) advanceCursor();
+    else if (run.finished) finishRun();
   }
-  if (run.queue.length) playNextEvent();
-  else if (run.finished) finishRun();
 }
 
 function finishRun() {
   stopPlay();
   setButtons(false);
   if (state.run) state.run.finished = true;
+  // 执行完后，如果有历史事件，上一步按钮仍可用
+  updateBackButton();
+  if (state.run && state.run.cursor > 0) {
+    els.btnStep.disabled = false;
+    els.btnPlay.disabled = false;
+  }
 }
 
 function stopRun() {
@@ -519,18 +640,25 @@ function stopRun() {
   run.finished = true;
   setButtons(false);
   setStatus('已停止');
+  updateBackButton();
+  if (run.cursor > 0) {
+    els.btnStep.disabled = false;
+    els.btnPlay.disabled = false;
+  }
 }
 
 function togglePlay() {
   const run = state.run;
-  if (!run || run.finished) return;
+  if (!run) return;
   if (state.playTimer) { stopPlay(); return; }
   els.btnPlay.textContent = '暂停播放';
   const delay = Math.max(80, parseInt(els.speed.value || '500'));
   const tick = async () => {
     if (!state.playTimer) return;
     await stepOnce();
-    if (state.run && state.run.finished) { stopPlay(); return; }
+    if (state.run && state.run.finished && state.run.cursor >= state.run.allEvents.length - 1) {
+      stopPlay(); return;
+    }
     state.playTimer = setTimeout(tick, delay);
   };
   state.playTimer = setTimeout(tick, 100);
@@ -542,9 +670,13 @@ function stopPlay() {
 
 /* ================= 事件绑定与启动 ================= */
 els.btnRun.onclick = runCode;
+els.btnBack.onclick = stepBack;
 els.btnStep.onclick = stepOnce;
 els.btnPlay.onclick = togglePlay;
 els.btnStop.onclick = stopRun;
+els.btnRandNums.onclick = () => fillRandNums(els.nums);
+els.btnRandNums2.onclick = () => fillRandNums(els.nums2);
+els.btnRandTarget.onclick = fillRandTarget;
 els.code.addEventListener('input', () => {
   if (state.run && !state.run.finished) {
     log('运行期间代码已锁定', 'err');

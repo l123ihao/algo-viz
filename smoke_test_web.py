@@ -113,6 +113,55 @@ def run_case(name, template, nums, target, nums2=None,
     return True
 
 
+def run_recursion_case():
+    """验证斐波那契递归：call_stack 字段存在、深度变化、最终结果正确。"""
+    print('\n=== Python 斐波那契（递归调用栈） ===')
+    templates = api_get('/api/templates')
+    t = next((x for x in templates if x['name'] == 'Python - 斐波那契'), None)
+    if t is None:
+        print('FAIL: 模板 "Python - 斐波那契" 不存在')
+        return False
+    body = {'template': 'Python - 斐波那契', 'code': t['code'],
+            'nums': '', 'target': '6'}
+    run = api_post('/api/run', body)
+    print('run_id=%s  mode=%s' % (run.get('run_id'), run.get('mode')))
+    events = poll_events(run['run_id'])
+    line_events = [e for e in events if e['type'] == 'line']
+    done_events = [e for e in events if e['type'] == 'done']
+    error_events = [e for e in events if e['type'] == 'error']
+    print('events: line=%d  done=%d  error=%d'
+          % (len(line_events), len(done_events), len(error_events)))
+    if error_events:
+        print('FAIL: error=%s' % error_events[0].get('message'))
+        return False
+    if not done_events:
+        print('FAIL: 没有 done 事件')
+        return False
+    result = done_events[0].get('result')
+    print('result = %r（期望 8）' % (result,))
+    if result != 8:
+        print('FAIL: fib(6) 期望 8，实际=%r' % (result,))
+        return False
+    # 验证 call_stack 字段
+    cs_events = [e for e in line_events if e.get('render', {}).get('call_stack')]
+    if not cs_events:
+        print('FAIL: 没有任何事件带 call_stack 字段')
+        return False
+    depths = [len(e['render']['call_stack']) for e in cs_events]
+    max_depth = max(depths)
+    print('call_stack: 出现 %d 次，最大深度 %d' % (len(cs_events), max_depth))
+    if max_depth < 2:
+        print('FAIL: 递归深度应 >= 2，实际最大=%d' % max_depth)
+        return False
+    # 验证栈帧里有参数 n
+    sample = cs_events[-1]['render']['call_stack'][-1]
+    if 'args' not in sample or 'n' not in sample['args']:
+        print('FAIL: 栈帧缺少 args.n: %r' % (sample,))
+        return False
+    print('PASS（递归深度 %d，栈顶帧 n=%r）' % (max_depth, sample['args']['n']))
+    return True
+
+
 def main():
     server = start_server()
     time.sleep(0.5)
@@ -145,6 +194,9 @@ def main():
     results.append(run_case(
         'C++ native 冒泡排序',
         'C++ - 冒泡排序', '5 3 8 1 2', ''))
+
+    # 6. Python 斐波那契（递归调用栈可视化）
+    results.append(run_recursion_case())
 
     server.shutdown()
     print('\n===== 汇总 =====')

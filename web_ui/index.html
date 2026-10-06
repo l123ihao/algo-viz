@@ -17,7 +17,8 @@
     <main class="main">
       <header class="toolbar">
         <button id="btn-run" class="btn btn-primary">▶ 运行</button>
-        <button id="btn-step" class="btn" disabled>下一步</button>
+        <button id="btn-back" class="btn" disabled>◀ 上一步</button>
+        <button id="btn-step" class="btn" disabled>下一步 ▶</button>
         <button id="btn-play" class="btn" disabled>自动播放</button>
         <button id="btn-stop" class="btn btn-danger" disabled>停止</button>
         <label class="speed">每步间隔
@@ -28,9 +29,9 @@
       </header>
 
       <section class="inputs">
-        <label>数组 nums <input id="nums" placeholder="例如 1 3 5 7 9"></label>
-        <label>target <input id="target" placeholder="可选" size="6"></label>
-        <label>第二组(可选) <input id="nums2" placeholder="合并链表用"></label>
+        <label>数组 nums <input id="nums" placeholder="例如 1 3 5 7 9"><button id="btn-rand-nums" class="btn btn-xs" type="button">随机</button></label>
+        <label>target <input id="target" placeholder="可选" size="6"><button id="btn-rand-target" class="btn btn-xs" type="button">随机</button></label>
+        <label>第二组(可选) <input id="nums2" placeholder="合并链表用"><button id="btn-rand-nums2" class="btn btn-xs" type="button">随机</button></label>
       </section>
 
       <section class="content">

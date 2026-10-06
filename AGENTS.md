@@ -28,7 +28,7 @@
 - `TEMPLATES` dict：23 个内置模板。Python 模板 `lang='python'` 真执行；C++/Java 模板优先走真执行（内置模板用 `_CPP_NATIVE_SOURCES`/`_JAVA_NATIVE_SOURCES` 插桩源码；修改后的代码用 `generate_native_program()` 动态生成），检测不到 g++/javac 时回退 `python_ref`（等价 Python 脚本）+ `line_map` 模拟演示。
 - 模板准备代码常量：`_LISTNODE_SETUP`、`_BUILD_LIST_SETUP`、`_MERGE_SETUP`、`_CYCLE_SETUP` 等，在用户代码前注入 `ListNode` / `build_list` / 构建 `head`。
 - `infer_setup_and_entry()`：根据用户 `solve` 签名推断视图类型与入口，约定 `solve(nums, target)`→数组、`solve(head, ...)`→链表、`solve(head, head2)`→合并链表。
-- `AlgorithmStepper`：Python 执行引擎。后台 daemon 线程里 `compile` + `sys.settrace`，每执行一行 `_pause()` 阻塞并把快照放入 `queue.Queue`；分 solve 模式与任意代码模式（无 `solve` 时整个文件逐步执行）。
+- `AlgorithmStepper`：Python 执行引擎。后台 daemon 线程里 `compile` + `sys.settrace`，每执行一行 `_pause()` 阻塞并把快照放入 `queue.Queue`；分 solve 模式与任意代码模式（无 `solve` 时整个文件逐步执行）。solve 模式下 tracer 追踪 `call`/`return` 事件维护 `self.call_stack`（递归调用栈帧，含参数快照），`line` 事件携带 `call_stack` 字段；只有最外层 solve 返回才放 `done` 事件。
 - `_CPP_NATIVE_SOURCES` / `_JAVA_NATIVE_SOURCES` + `NativeStepper`：C++/Java 真执行引擎。每份插桩源码在语句前打印 `@@STEP <显示行号>` / 变量快照 / `@@END`，结束打印 `@@DONE result=...` / `@@END`；`NativeStepper` 负责编译、运行、逐行解析成与 `AlgorithmStepper` 相同的队列事件。`_find_compiler(lang)` 检测 g++/javac 是否可用（带缓存）；javac 除 PATH 外还会搜索 `D:\Java\*`、`C:\Program Files\Java\*` 等常见 JDK 目录，`_find_java_runner()` 返回可用的 java.exe。
 - `generate_native_program(lang, code)`：自定义 C++/Java 代码生成器。解析 `solve` 签名（返回类型/参数），在 solve 函数体每条语句前插入打印块（行号 = 编辑器原始行号），生成完整可编译程序（preamble + 插桩 solve + main）。只插桩 `solve`，逐行显示参数（数组/链表/标量）变化，局部变量不显示。
 - 快照工具：`get_array` / `get_pointers` / `get_stack` / `fmt_value` / `parse_nums`，从变量快照提取数组、指针、栈供渲染。
