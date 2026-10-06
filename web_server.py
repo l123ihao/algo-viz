@@ -83,8 +83,15 @@ def _start_run(body):
     if isinstance(nums2, str):
         nums2 = algo_viz.parse_nums(nums2) if nums2.strip() else None
     target = body.get('target')
-    if target == '':
-        target = None
+    if isinstance(target, str):
+        target = target.strip()
+        if target == '':
+            target = None
+        else:
+            try:
+                target = int(target)
+            except ValueError:
+                pass  # 非数字字符串保留，让代码自己报清晰错误
 
     meta = algo_viz.TEMPLATES.get(template_name)
     lang = meta.get('lang', 'python') if meta else 'python'
