@@ -2323,6 +2323,137 @@ def parse_nums(text):
 
 
 # ---------------------------------------------------------------------------
+# Web 版渲染快照：把变量快照转成前端可直接绘制的纯数据
+# ---------------------------------------------------------------------------
+
+def _ll_chain_pointers(ll, chains):
+    """把链表变量（self_id）映射到链名 + 节点下标。"""
+    pointers = []
+    chain_names = {c['name'] for c in chains}
+    for name, info in ll.items():
+        if name in chain_names:
+            continue
+        sid = info.get('self_id')
+        if sid is None:
+            continue
+        for chain in chains:
+            if sid in chain['ids']:
+                pointers.append({
+                    'name': name, 'chain': chain['name'],
+                    'index': chain['ids'].index(sid),
+                    'color': LL_POINTER_COLORS.get(name, '#546e7a')})
+                break
+    return pointers
+
+
+def _ll_single_state(ll, vars_):
+    def key_of(item):
+        name, info = item
+        rank = 0 if name == 'head' else 1 if name == 'dummy' else 2
+        return (rank, -len(info.get('values', [])))
+    main_name, main_info = min(ll.items(), key=key_of)
+    ids = main_info.get('ids', [])
+    chain = {'name': main_name, 'values': main_info.get('values', []),
+             'ids': ids, 'cycle_to': main_info.get('cycle_to')}
+    pointers = [{'name': main_name, 'chain': main_name, 'index': 0,
+                 'color': LL_POINTER_COLORS.get(main_name, '#546e7a')}]
+    float_lines = []
+    for name, info in ll.items():
+        if name == main_name:
+            continue
+        sid = info.get('self_id')
+        if sid in ids:
+            pointers.append({'name': name, 'chain': main_name,
+                             'index': ids.index(sid),
+                             'color': LL_POINTER_COLORS.get(name, '#546e7a')})
+        else:
+            vals = info.get('values', [])
+            float_lines.append('%s -> %s' % (
+                name, ' -> '.join(map(str, vals[:3]))
+                + (' ...' if len(vals) > 3 else '')))
+    for name in ('prev', 'cur', 'curr', 'nxt', 'tail', 'head', 'dummy',
+                 'slow', 'fast', 'p', 'q', 'head2'):
+        if name in vars_ and vars_[name] is None:
+            float_lines.append('%s = None' % name)
+    return {'kind': 'linked_list', 'chains': [chain],
+            'pointers': pointers, 'float_lines': float_lines}
+
+
+def _ll_two_state(ll, vars_, pair):
+    chains = []
+    for name in pair:
+        info = ll.get(name)
+        if info is None:
+            chains.append({'name': name, 'values': [], 'ids': [],
+                           'cycle_to': None})
+        else:
+            chains.append({'name': name, 'values': info.get('values', []),
+                           'ids': info.get('ids', []),
+                           'cycle_to': info.get('cycle_to')})
+    pointers = []
+    for chain in chains:
+        if chain['values']:
+            pointers.append({'name': chain['name'], 'chain': chain['name'],
+                             'index': 0,
+                             'color': LL_POINTER_COLORS.get(chain['name'],
+                                                            '#546e7a')})
+    pointers.extend(_ll_chain_pointers(ll, chains))
+    float_lines = []
+    for name in ('dummy', 'cur', 'curr', 'slow', 'fast', 'nxt', 'tail'):
+        if name in vars_ and vars_[name] is None:
+            float_lines.append('%s = None' % name)
+    chain_names = {c['name'] for c in chains}
+    for name, info in ll.items():
+        if name in chain_names:
+            continue
+        if not any(p['name'] == name for p in pointers):
+            vals = info.get('values', [])
+            float_lines.append('%s -> %s' % (
+                name, ' -> '.join(map(str, vals[:3]))
+                + (' ...' if len(vals) > 3 else '')))
+    return {'kind': 'linked_list_two', 'chains': chains,
+            'pointers': pointers, 'float_lines': float_lines}
+
+
+def _array_range_highlight(vars_, arr, highlight):
+    hl = set(highlight)
+    lv = vars_.get('l')
+    rv = vars_.get('r')
+    if isinstance(lv, int) and not isinstance(lv, bool) \
+            and isinstance(rv, int) and not isinstance(rv, bool) \
+            and 0 <= lv <= rv < len(arr):
+        hl.update(range(lv, rv + 1))
+    return sorted(hl)
+
+
+def build_render_state(vars_, highlight=()):
+    """把变量快照转成前端可直接绘制的纯数据（Web 版渲染用）。"""
+    ll = {k: v for k, v in vars_.items()
+          if isinstance(v, dict) and v.get('__kind__') == 'linked_list'}
+    if ll:
+        if 'prev' in ll and 'cur' in ll:
+            return _ll_two_state(ll, vars_, ['prev', 'cur'])
+        if 'head' in ll and 'head2' in ll:
+            return _ll_two_state(ll, vars_, ['head', 'head2'])
+        return _ll_single_state(ll, vars_)
+
+    stack_name, stack = get_stack(vars_)
+    arr_name, arr = get_array(vars_)
+    if stack is not None:
+        if arr is not None and arr_name != stack_name:
+            return {'kind': 'array_stack', 'arr': arr, 'arr_name': arr_name,
+                    'pointers': get_pointers(vars_, arr),
+                    'highlight': _array_range_highlight(vars_, arr, highlight),
+                    'stack': stack, 'stack_name': stack_name}
+        return {'kind': 'stack', 'stack': stack, 'stack_name': stack_name}
+    if arr is not None:
+        return {'kind': 'array', 'arr': arr, 'arr_name': arr_name,
+                'pointers': get_pointers(vars_, arr),
+                'highlight': _array_range_highlight(vars_, arr, highlight)}
+    return {'kind': 'empty'}
+
+
+# ---------------------------------------------------------------------------
 # 数组可视化 Canvas
 # ---------------------------------------------------------------------------
 

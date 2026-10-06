@@ -53,4 +53,18 @@
 
 ## Notes
 
-<!-- 快速追加备忘 -->
+### 本地 Web 版（进行中，未完成）
+- 新增 `web_server.py`：本地 HTTP 服务（`http://127.0.0.1:8765`），API 为 `/api/templates`、`/api/run`、`/api/step`、`/api/stop`、`/api/events`（轮询，非 SSE），静态服务 `web_ui/`；启动后自动打开浏览器。
+- 新增 `web_ui/`：`index.html` + `style.css`（深色现代 UI）+ `app.js`（模板列表、代码高亮、SVG 渲染数组/链表/栈、运行/下一步/自动播放/停止）。
+- `algo_viz.py` 新增 `build_render_state(vars_, highlight)`：把变量快照转成前端可直接绘制的纯数据（`kind: array|linked_list|linked_list_two|stack|array_stack|empty`）。
+- 前端事件：后端在 `/api/events` 里对每个 line/done 事件预计算 `render` 和 `variables`。
+- **待修（下次从这里继续）**：
+  1. `web_server._start_run()` 里 `target`/`nums`/`nums2` 来自 JSON 字符串，`target` 需转 `int`（当前 `int < str` 会让 Python 二分直接异常/异常路径）。
+  2. 冒烟测试中 Python 二分 `done.result=None` 现象需定位（很可能与问题 1 连带，修复后再验证）。
+  3. 完成 API 冒烟测试（Python 逐步 + C++ native 事件流）。
+  4. 更新 README/使用说明.txt，新增 Web 版启动入口（如 `启动Web版.bat`）。
+- 启动：`python web_server.py`；旧 tkinter 版仍为 `python algo_viz.py`。
+
+### 打包 / Release
+- `git push` 只更新源码仓库，**不会**自动更新 GitHub Releases；Release 资产（exe）需单独打包上传或走 Actions。
+- 打包：`pyinstaller --onefile --windowed --name 算法可视化 algo_viz.py`（或 `pyinstaller 算法可视化.spec`）。
