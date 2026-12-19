@@ -8,6 +8,19 @@
 
 ---
 
+## 下载
+
+**最新版本：v2.0.0（Electron 桌面版，Windows）**
+
+- [📥 AlgoViz-Setup-2.0.0.exe（Windows 安装包，推荐）](https://github.com/l123ihao/algo-viz/releases/download/v2.0.0/AlgoViz-Setup-2.0.0.exe)
+- [📦 AlgoViz-2.0.0-x64.exe（Windows 便携版，双击即用）](https://github.com/l123ihao/algo-viz/releases/download/v2.0.0/AlgoViz-2.0.0-x64.exe)
+- [所有版本（Releases）](https://github.com/l123ihao/algo-viz/releases)
+
+> 首次运行若遇到 Windows SmartScreen 提示，点“更多信息 → 仍要运行”即可。
+> 安装包需要本机已安装 Python 3（勾选“Add Python to PATH”）；C++ / Java 真执行可选安装 MinGW g++ / JDK。旧版 v1.0.0 的 tkinter exe 仍保留在历史 Release 中。
+
+---
+
 ## 快速开始
 
 ### 环境要求
