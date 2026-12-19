@@ -13,6 +13,7 @@
 
 import ast
 import glob
+import io
 import os
 import queue
 import re
@@ -21,8 +22,11 @@ import subprocess
 import sys
 import tempfile
 import threading
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
+except Exception:  # 无 tkinter 的环境（Web / Electron 后端引擎）也能正常导入
+    tk = ttk = filedialog = messagebox = None
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +109,39 @@ _BUILD_LIST_SETUP = '''def build_list(vals):
         cur.next = ListNode(v)
         cur = cur.next
     return dummy.next
+'''
+
+# 二叉树模板：TreeNode + 按层序（level-order）把 nums 建成一棵完全二叉树
+_BUILD_TREE_SETUP = '''def build_tree(vals):
+    if not vals:
+        return None
+    nodes = [TreeNode(v) for v in vals]
+    for i, node in enumerate(nodes):
+        li, ri = 2 * i + 1, 2 * i + 2
+        if li < len(nodes):
+            node.left = nodes[li]
+        if ri < len(nodes):
+            node.right = nodes[ri]
+    return nodes[0]
+'''
+
+_TREENODE_SETUP = '''class TreeNode:
+    def __init__(self, val=0, left=None, right=None):
+        self.val = val
+        self.left = left
+        self.right = right
+
+def build_tree(vals):
+    if not vals:
+        return None
+    nodes = [TreeNode(v) for v in vals]
+    for i, node in enumerate(nodes):
+        li, ri = 2 * i + 1, 2 * i + 2
+        if li < len(nodes):
+            node.left = nodes[li]
+        if ri < len(nodes):
+            node.right = nodes[ri]
+    return nodes[0]
 '''
 
 # 合并两个有序链表：构建 head 和 head2
@@ -234,6 +271,98 @@ def solve(nums, target):
             j -= 1
         nums[j + 1] = key
     return nums
+''',
+    },
+    'Python - 快速排序': {
+        'lang': 'python',
+        'nums': '29 10 14 37 13 5 22',
+        'target': '',
+        'code': '''def solve(nums, target, l=None, r=None):
+    if l is None:
+        l, r = 0, len(nums) - 1
+    if l >= r:
+        return nums
+    pivot = nums[r]
+    i = l - 1
+    for j in range(l, r):
+        if nums[j] < pivot:
+            i += 1
+            nums[i], nums[j] = nums[j], nums[i]
+    nums[i + 1], nums[r] = nums[r], nums[i + 1]
+    p = i + 1
+    solve(nums, target, l, p - 1)
+    solve(nums, target, p + 1, r)
+    return nums
+''',
+    },
+    'Python - 归并排序': {
+        'lang': 'python',
+        'nums': '38 27 43 3 9 82 10',
+        'target': '',
+        'code': '''def solve(nums, target, l=None, r=None, tmp=None):
+    if l is None:
+        l, r, tmp = 0, len(nums) - 1, nums[:]
+    if l >= r:
+        return nums
+    mid = (l + r) // 2
+    solve(nums, target, l, mid, tmp)
+    solve(nums, target, mid + 1, r, tmp)
+    i, j, k = l, mid + 1, l
+    while i <= mid and j <= r:
+        if nums[i] <= nums[j]:
+            tmp[k] = nums[i]
+            i += 1
+        else:
+            tmp[k] = nums[j]
+            j += 1
+        k += 1
+    while i <= mid:
+        tmp[k] = nums[i]
+        i += 1
+        k += 1
+    while j <= r:
+        tmp[k] = nums[j]
+        j += 1
+        k += 1
+    for k in range(l, r + 1):
+        nums[k] = tmp[k]
+    return nums
+''',
+    },
+    'Python - 二叉树前序遍历': {
+        'lang': 'python',
+        'nums': '1 2 3 4 5 6 7',
+        'target': '',
+        'code': '''def solve(root, target):
+    res = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if not node:
+            continue
+        res.append(node.val)
+        stack.append(node.right)
+        stack.append(node.left)
+    return res
+''',
+    },
+    'Python - 二叉树层序遍历': {
+        'lang': 'python',
+        'nums': '1 2 3 4 5 6 7',
+        'target': '',
+        'code': '''def solve(root, target):
+    res = []
+    queue = [root]
+    head = 0
+    while head < len(queue):
+        node = queue[head]
+        head += 1
+        if not node:
+            continue
+        res.append(node.val)
+        queue.append(node.left)
+        queue.append(node.right)
+    return res
 ''',
     },
     'Python - 斐波那契': {
@@ -637,6 +766,37 @@ class _StopExecution(Exception):
     """用户点了“停止”。"""
 
 
+class _ThreadStdout:
+    """按线程隔离的 stdout 代理：只捕获执行线程的 print，其他线程输出照常。"""
+
+    def __init__(self, owner_ident, buf, real):
+        self.owner = owner_ident
+        self.buf = buf
+        self.real = real
+
+    def write(self, s):
+        if threading.get_ident() == self.owner:
+            return self.buf.write(s)
+        return self.real.write(s)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        try:
+            self.real.flush()
+        except Exception:
+            pass
+
+    def isatty(self):
+        return False
+
+    @property
+    def encoding(self):
+        return getattr(self.real, 'encoding', 'utf-8')
+
+
 def _is_listnode(v):
     """判断对象是否像链表节点（有 val 和 next 属性）。"""
     return (hasattr(v, 'val') and hasattr(v, 'next')
@@ -667,6 +827,55 @@ def _serialize_listnode(node):
             'cycle_to': cycle_to}
 
 
+def _is_treenode(v):
+    """判断对象是否像二叉树节点（有 val / left / right 属性）。"""
+    return (hasattr(v, 'val') and hasattr(v, 'left') and hasattr(v, 'right')
+            and not isinstance(v, (list, tuple, dict, str, bytes)))
+
+
+def _serialize_tree(node):
+    """把二叉树序列化成嵌套 dict（__kind__ = 'binary_tree'），按对象身份分配 id。
+
+    只做结构转储、不做布局：横纵坐标由 tree_layout() 统一计算，
+    这样桌面版 Canvas 和 Web 版 SVG 可以共用同一份布局结果。
+    """
+    ids = {}
+    counter = [0]
+
+    def walk(n):
+        if n is None or id(n) in ids:
+            return None
+        cid = id(n)
+        label = 'n%d' % counter[0]
+        counter[0] += 1
+        ids[cid] = label
+        return {'id': label,
+                'val': getattr(n, 'val', None),
+                'left': walk(getattr(n, 'left', None)),
+                'right': walk(getattr(n, 'right', None))}
+
+    return {'__kind__': 'binary_tree', 'self_id': id(node), 'root': walk(node)}
+
+
+def _snapshot_elem(x):
+    """容器元素的最小安全快照：TreeNode/ListNode 转结构，标量原样，其余转 None。
+
+    这样 ``stack = [root]`` / ``queue = [root]`` 这类存放节点对象的列表也能安全
+    序列化（Web 端要把它转成 JSON），并且不会因为混入对象而整包丢变量。
+    """
+    if isinstance(x, (int, float, str, bool)) or x is None:
+        return x
+    if isinstance(x, (list, tuple)):
+        return [_snapshot_elem(i) for i in x]
+    if isinstance(x, dict):
+        return dict(x)
+    if _is_listnode(x):
+        return _serialize_listnode(x)
+    if _is_treenode(x):
+        return _serialize_tree(x)
+    return None
+
+
 def infer_setup_and_entry(fn, env):
     """根据用户自定义代码里的 solve 签名，推断执行环境与入口表达式。
 
@@ -693,6 +902,14 @@ def infer_setup_and_entry(fn, env):
         else:
             setup += 'head = build_list(nums)\n'
             entry = 'solve(head, target)' if len(args) >= 2 else 'solve(head)'
+    elif args and args[0] == 'root':
+        # 二叉树类：自动注入 TreeNode，并把 nums 按层序构建成 root
+        if 'TreeNode' not in env:
+            setup += _TREENODE_SETUP
+        elif 'build_tree' not in env:
+            setup += _BUILD_TREE_SETUP
+        setup += 'root = build_tree(nums)\n'
+        entry = 'solve(root, target)' if len(args) >= 2 else 'solve(root)'
     else:
         # 数组类或其他参数名：位置传参，不依赖参数名
         if len(args) == 0:
@@ -711,7 +928,12 @@ class AlgorithmStepper:
         self.paused = threading.Event()  # 已暂停、等待放行的信号
         self.stop_flag = threading.Event()
         self.code_obj = None
-        self.call_stack = []             # 递归调用栈（仅 solve 模式）
+        self.call_stack = []             # 调用栈帧：[{func, args, lineno}]
+        self._frame_ids = []             # 与 call_stack 对应的 frame id（内部用）
+        self._stdout_buf = None          # 捕获用户 print 的输出缓冲
+        self._stdout_pos = 0
+        self.breakpoints = set()         # 断点（显示行号）；命中时暂停
+        self.continue_until_breakpoint = False  # True：跳过非断点行，不暂停仍记录事件
 
     def run(self, code, nums, target, setup=None,
             entry=None, nums2=None):
@@ -722,9 +944,13 @@ class AlgorithmStepper:
         nums2：第二组数据（合并两个链表等场景使用，None 表示空）。
 
         两种模式：
-          * 代码里定义了 solve 函数 -> 只逐步执行 solve（模板 / 自定义代码）
+          * 代码里定义了 solve 函数 -> 以 solve 为入口逐步执行（solve 内部调用的
+            所有自定义辅助函数 / 递归调用同样会被追踪）
           * 代码里没有 solve 函数  -> 任意代码模式：把整个文件当作
             主程序逐步执行，顶层语句和文件内定义的函数都会逐行高亮。
+
+        统一输出事件：line / call / return / done / error / stopped；
+        call/return 带调用栈与参数/返回值，用户 print 输出随事件以 stdout 字段带给前端。
         """
         try:
             tree = ast.parse(code)
@@ -738,23 +964,51 @@ class AlgorithmStepper:
         has_solve = any(isinstance(node, ast.FunctionDef)
                         and node.name == 'solve' for node in tree.body)
 
-        if has_solve:
-            self._run_solve_mode(compiled, env, setup, entry)
-        else:
-            self._run_script_mode(tree, compiled, env)
+        # 捕获 print 输出（在后台线程内重定向 sys.stdout，执行结束恢复）
+        buf = io.StringIO()
+        old_stdout = sys.stdout
+        self._stdout_buf = buf
+        self._stdout_pos = 0
+        self.call_stack = []
+        self._frame_ids = []
+        sys.stdout = _ThreadStdout(threading.get_ident(), buf, old_stdout)
+        try:
+            if has_solve:
+                self._run_solve_mode(compiled, env, setup, entry)
+            else:
+                self._run_script_mode(tree, compiled, env)
+        finally:
+            if isinstance(sys.stdout, _ThreadStdout):
+                sys.stdout = old_stdout
+            self._stdout_buf = None
+            self.call_stack = []
+            self._frame_ids = []
+
+    def _emit(self, evt):
+        """事件入队，并附带自上个事件以来的 print 输出（stdout）。"""
+        if self._stdout_buf is not None:
+            text = self._stdout_buf.getvalue()
+            if len(text) > self._stdout_pos:
+                evt['stdout'] = text[self._stdout_pos:]
+                self._stdout_pos = len(text)
+        self.q.put(evt)
 
     def _run_solve_mode(self, compiled, env, setup, entry):
-        """函数模式：执行代码拿到 solve，推断环境后逐步执行 solve。"""
+        """函数模式：执行代码拿到 solve，推断环境后以 solve 为入口逐步执行。
+
+        与旧版的区别：不再只追踪 solve 自己的字节码——solve 内部调用的自定义
+        辅助函数、递归调用都会进入调用栈并产生 call / line / return 事件。
+        """
         try:
             exec(compiled, env)
         except Exception as e:
-            self.q.put({'type': 'error',
+            self._emit({'type': 'error',
                         'message': '代码运行失败：%s: %s' % (type(e).__name__, e)})
             return
 
         fn = env.get('solve')
         if not callable(fn):
-            self.q.put({'type': 'error',
+            self._emit({'type': 'error',
                         'message': '代码里没有定义 solve 函数'})
             return
 
@@ -767,56 +1021,35 @@ class AlgorithmStepper:
             try:
                 exec(compile(setup, '<setup>', 'exec'), env)
             except Exception as e:
-                self.q.put({'type': 'error',
+                self._emit({'type': 'error',
                             'message': '准备代码执行失败：%s: %s'
                                        % (type(e).__name__, e)})
                 return
 
         self.code_obj = fn.__code__
+
+        def on_outer_return(frame, arg):
+            # 只有最外层 solve 返回才放 done；递归内层 / 辅助函数只发 return 事件
+            result = self._serialize_value(arg)
+            self._emit({'type': 'done',
+                        'result': result,
+                        'vars': self._snapshot_vars(frame)})
+
         old_trace = sys.gettrace()
-        self.call_stack = []
-
-        def tracer(frame, event, arg):
-            if frame.f_code is self.code_obj:
-                if self.stop_flag.is_set():
-                    raise _StopExecution()
-                if event == 'call':
-                    # 记录递归调用栈帧（参数快照）
-                    argcount = frame.f_code.co_argcount
-                    args = self._snapshot_mapping({
-                        name: frame.f_locals.get(name)
-                        for name in frame.f_code.co_varnames[:argcount]
-                    })
-                    self.call_stack.append({'args': args})
-                elif event == 'line':
-                    self._pause(frame)
-                elif event == 'return':
-                    if self.call_stack:
-                        self.call_stack.pop()
-                    # 只有最外层 solve 返回才放 done 事件（递归内层 return 不放）
-                    if not self.call_stack:
-                        result = arg
-                        if _is_listnode(result):
-                            result = _serialize_listnode(result)
-                        self.q.put({'type': 'done',
-                                    'result': result,
-                                    'vars': self._snapshot_vars(frame)})
-                        return None
-            return tracer
-
+        tracer = self._make_tracer(on_outer_return)
         sys.settrace(tracer)
         try:
             eval(entry, env)
         except _StopExecution:
-            self.q.put({'type': 'stopped'})
+            self._emit({'type': 'stopped'})
         except Exception as e:
-            self.q.put({'type': 'error',
+            self._emit({'type': 'error',
                         'message': '%s: %s' % (type(e).__name__, e)})
         finally:
             sys.settrace(old_trace)
 
     def _run_script_mode(self, tree, compiled, env):
-        """任意代码模式：逐步执行整个文件（含顶层语句和自定义函数）。"""
+        """任意代码模式：逐步执行整个文件（顶层语句 + 所有自定义函数/递归调用）。"""
         if not tree.body:
             self.q.put({'type': 'error',
                         'message': '代码为空，请输入要运行的 Python 代码'})
@@ -853,41 +1086,153 @@ class AlgorithmStepper:
 
         self.code_obj = compiled
         old_trace = sys.gettrace()
-
-        def script_tracer(frame, event, arg):
-            if self.stop_flag.is_set():
-                raise _StopExecution()
-            # 只跟踪本次打开的文件里的代码（顶层 + 其中定义的函数）
-            if frame.f_code.co_filename == '<algo>':
-                if event == 'line':
-                    self._pause(frame)
-            return script_tracer
-
-        sys.settrace(script_tracer)
+        tracer = self._make_tracer(None)
+        sys.settrace(tracer)
         try:
             exec(compiled, env)
         except _StopExecution:
-            self.q.put({'type': 'stopped'})
+            self._emit({'type': 'stopped'})
             return
         except Exception as e:
-            self.q.put({'type': 'error',
+            self._emit({'type': 'error',
                         'message': '%s: %s' % (type(e).__name__, e)})
             return
         finally:
             sys.settrace(old_trace)
 
         # 整个文件执行完毕（模块级变量都在 env 里）
-        self.q.put({'type': 'done',
+        self._emit({'type': 'done',
                     'result': None,
                     'vars': self._snapshot_mapping(env)})
+
+    # ---------- 通用追踪辅助（call / line / return） ----------
+
+    def _make_tracer(self, on_outer_return=None):
+        """构造 sys.settrace 追踪器。
+
+        - 只追踪本次用户代码（co_filename == '<algo>'），标准库/准备代码不进入；
+        - 顶层模块帧不压调用栈，只逐行暂停；
+        - 任意用户函数进入压栈并发出 call 事件，返回弹栈并发出 return 事件；
+        - solve 模式：最外层 solve 返回时回调 on_outer_return 发出 done。
+        """
+        def local_tracer(frame, event, arg):
+            if self.stop_flag.is_set():
+                raise _StopExecution()
+            code = frame.f_code
+            if event == 'line':
+                self._pause(frame)
+            elif event == 'return' and code.co_name != '<module>':
+                is_outer = (
+                    on_outer_return is not None
+                    and code is self.code_obj
+                    and len(self.call_stack) == 1
+                )
+                self._pop_frame(frame, arg)
+                if is_outer:
+                    on_outer_return(frame, arg)
+            return local_tracer
+
+        def global_tracer(frame, event, arg):
+            code = frame.f_code
+            if code.co_filename != '<algo>':
+                return None
+            if self.stop_flag.is_set():
+                raise _StopExecution()
+            if event == 'call' and code.co_name != '<module>':
+                self._push_frame(frame)
+            return local_tracer
+
+        return global_tracer
+
+    def _push_frame(self, frame):
+        code = frame.f_code
+        fid = id(frame)
+        if fid in self._frame_ids:      # 生成器恢复等场景：不重复压栈
+            return
+        args = self._snapshot_mapping({
+            name: frame.f_locals.get(name)
+            for name in self._argument_names(code)
+        })
+        entry = {'func': code.co_name, 'args': args, 'lineno': frame.f_lineno}
+        self.call_stack.append(entry)
+        self._frame_ids.append(fid)
+        self._emit({'type': 'call',
+                    'func': entry['func'],
+                    'lineno': frame.f_lineno,
+                    'args': args,
+                    'vars': self._snapshot_vars(frame),
+                    'call_stack': self._snapshot_call_stack()})
+
+    def _pop_frame(self, frame, arg):
+        fid = id(frame)
+        if fid not in self._frame_ids:
+            return None
+        while self._frame_ids and self._frame_ids[-1] != fid:
+            self._frame_ids.pop()
+            self.call_stack.pop()
+        self._frame_ids.pop()
+        entry = self.call_stack.pop()
+        result = self._serialize_value(arg)
+        self._emit({'type': 'return',
+                    'func': entry['func'],
+                    'lineno': frame.f_lineno,
+                    'result': result,
+                    'result_text': fmt_value(result),
+                    'vars': self._snapshot_vars(frame),
+                    'call_stack': self._snapshot_call_stack()})
+        return entry
+
+    def _snapshot_call_stack(self):
+        return [{'func': f['func'], 'args': dict(f.get('args') or {}),
+                 'lineno': f.get('lineno', 0)}
+                for f in self.call_stack]
+
+    @staticmethod
+    def _argument_names(code):
+        total = code.co_argcount + code.co_kwonlyargcount
+        names = list(code.co_varnames[:total])
+        idx = total
+        if code.co_flags & 0x04 and idx < len(code.co_varnames):   # *args
+            names.append(code.co_varnames[idx])
+            idx += 1
+        if code.co_flags & 0x08 and idx < len(code.co_varnames):   # **kwargs
+            names.append(code.co_varnames[idx])
+        return names
+
+    @staticmethod
+    def _serialize_value(v):
+        """把函数返回值转成可 JSON 传输的展示值。"""
+        if isinstance(v, (int, float, str, bool)) or v is None:
+            return v
+        if isinstance(v, (list, tuple)):
+            return [_snapshot_elem(x) for x in v]
+        if isinstance(v, dict):
+            out = {}
+            for k, x in list(v.items())[:50]:
+                out[str(k)] = x if (isinstance(x, (int, float, str, bool))
+                                    or x is None) else str(x)[:80]
+            return out
+        if _is_listnode(v):
+            return _serialize_listnode(v)
+        if _is_treenode(v):
+            return _serialize_tree(v)
+        try:
+            return str(v)[:120]
+        except Exception:
+            return ''
 
     def _pause(self, frame):
         evt = {'type': 'line',
                'lineno': frame.f_lineno,
                'vars': self._snapshot_vars(frame)}
         if self.call_stack:
-            evt['call_stack'] = [dict(f) for f in self.call_stack]
-        self.q.put(evt)
+            evt['call_stack'] = self._snapshot_call_stack()
+        if self.continue_until_breakpoint and frame.f_lineno not in self.breakpoints:
+            # 调试“继续”：非断点行照常记录事件（供时间轴 / 回退），但不阻塞暂停
+            self._emit(evt)
+            return
+        self.continue_until_breakpoint = False
+        self._emit(evt)
         self.paused.set()           # 通知 GUI：已经暂停，等待放行
         self.resume.wait()          # 阻塞，直到 GUI 点“下一步”
         self.resume.clear()
@@ -907,13 +1252,15 @@ class AlgorithmStepper:
             if isinstance(v, (int, float, str, bool)) or v is None:
                 out[k] = v
             elif isinstance(v, list):
-                out[k] = list(v)
+                out[k] = [_snapshot_elem(x) for x in v]
             elif isinstance(v, tuple):
-                out[k] = tuple(v)
+                out[k] = tuple(_snapshot_elem(x) for x in v)
             elif isinstance(v, dict):
                 out[k] = dict(v)
             elif _is_listnode(v):
                 out[k] = _serialize_listnode(v)
+            elif _is_treenode(v):
+                out[k] = _serialize_tree(v)
         return out
 
 
@@ -1711,6 +2058,11 @@ public class Main {
     static void E() { System.out.println("@@END"); }
     static void PN(String name, int[] v) { System.out.print(name + "="); dumpNums(v); System.out.println(); }
     static void pl(String name, int v) { System.out.println(name + "=" + v); }
+    static void pl(String name, long v) { System.out.println(name + "=" + v); }
+    static void pl(String name, double v) { System.out.println(name + "=" + v); }
+    static void pl(String name, boolean v) { System.out.println(name + "=" + v); }
+    static void pl(String name, char v) { System.out.println(name + "=" + v); }
+    static void pl(String name, String v) { System.out.println(name + "=" + v); }
     static void PL(String name, ListNode h) { System.out.print(name + "="); dumpLL(h); System.out.println(); }
 '''
 
@@ -1923,20 +2275,19 @@ def _gen_cpp_main(params, ret_kind):
     call = 'solve(%s)' % ', '.join(call_args) if call_args else 'solve()'
     if ret_kind == 'void':
         tail = ['%s;' % call,
-                'cout << "@@DONE" << "\\n";',
-                'cout << "@@END" << "\\n";']
+                'cout << "@@DONE" << "\\n";']
     elif ret_kind == 'll':
         tail = ['ListNode* result = %s;' % call,
-                'cout << "@@DONE result="; dump_ll(result); cout << "\\n";',
-                'cout << "@@END" << "\\n";']
+                'cout << "@@DONE result="; dump_ll(result); cout << "\\n";']
     elif ret_kind == 'array':
         tail = ['vector<int> result = %s;' % call,
-                'cout << "@@DONE result="; dump_nums(result); cout << "\\n";',
-                'cout << "@@END" << "\\n";']
+                'cout << "@@DONE result="; dump_nums(result); cout << "\\n";']
     else:
         tail = ['int result = %s;' % call,
-                'cout << "@@DONE result=" << result << "\\n";',
-                'cout << "@@END" << "\\n";']
+                'cout << "@@DONE result=" << result << "\\n";']
+    # @@DONE 之后、@@END 之前附带 solve 参数最终快照，前端完成后仍能显示最终状态
+    tail.extend(_param_dump_lines('cpp', params))
+    tail.append('cout << "@@END" << "\\n";')
     return ('int main(int argc, char** argv) {\n'
             '    vector<int> __nums = (argc > 1) ? parse_nums(argv[1]) : vector<int>();\n'
             '    int __target = (argc > 2 && argv[2][0]) ? stoi(argv[2]) : 0;\n'
@@ -1969,20 +2320,19 @@ def _gen_java_main(params, ret_kind):
     call = 'solve(%s)' % ', '.join(call_args) if call_args else 'solve()'
     if ret_kind == 'void':
         tail = ['%s;' % call,
-                'System.out.println("@@DONE");',
-                'System.out.println("@@END");']
+                'System.out.println("@@DONE");']
     elif ret_kind == 'll':
         tail = ['ListNode result = %s;' % call,
-                'System.out.print("@@DONE result="); dumpLL(result); System.out.println();',
-                'System.out.println("@@END");']
+                'System.out.print("@@DONE result="); dumpLL(result); System.out.println();']
     elif ret_kind == 'array':
         tail = ['int[] result = %s;' % call,
-                'System.out.print("@@DONE result="); dumpNums(result); System.out.println();',
-                'System.out.println("@@END");']
+                'System.out.print("@@DONE result="); dumpNums(result); System.out.println();']
     else:
         tail = ['int result = %s;' % call,
-                'System.out.println("@@DONE result=" + result);',
-                'System.out.println("@@END");']
+                'System.out.println("@@DONE result=" + result);']
+    # @@DONE 之后、@@END 之前附带 solve 参数最终快照，前端完成后仍能显示最终状态
+    tail.extend(_param_dump_lines('java', params))
+    tail.append('System.out.println("@@END");')
     return ('    public static void main(String[] args) {\n'
             '        int[] __nums = (args.length > 0) ? parseNums(args[0]) : new int[0];\n'
             '        int __target = (args.length > 1 && !args[1].isEmpty()) ? Integer.parseInt(args[1]) : 0;\n'
@@ -1993,39 +2343,411 @@ def _gen_java_main(params, ret_kind):
             + '}\n')
 
 
+# ---------- C++ / Java 多函数解析与插桩（含辅助函数调用追踪） ----------
+
+def _strip_code_line(line, state):
+    """去掉一行里的注释与字符串/字符字面量内容，用于括号与函数头解析。
+
+    state 为 {'block': bool} 跨行块注释状态。
+    """
+    out = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if state['block']:
+            j = line.find('*/', i)
+            if j < 0:
+                return ''.join(out)
+            state['block'] = False
+            i = j + 2
+            continue
+        c = line[i]
+        if c == '/' and i + 1 < n and line[i + 1] == '/':
+            break
+        if c == '/' and i + 1 < n and line[i + 1] == '*':
+            state['block'] = True
+            i += 2
+            continue
+        if c in '"\'':
+            quote = c
+            out.append(' ')
+            i += 1
+            while i < n:
+                if line[i] == '\\':
+                    i += 2
+                    continue
+                if line[i] == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def _split_top(text, sep=','):
+    """按顶层分隔符切分（忽略 () [] <> {} 内的分隔符）。"""
+    parts = []
+    buf = ''
+    depth = 0
+    for ch in text:
+        if ch in '(<[{':
+            depth += 1
+        elif ch in ')>]}':
+            depth = max(0, depth - 1)
+        if ch == sep and depth == 0:
+            parts.append(buf)
+            buf = ''
+        else:
+            buf += ch
+    if buf.strip():
+        parts.append(buf)
+    return [p.strip() for p in parts if p.strip()]
+
+
+_JAVA_MODIFIERS_RE = re.compile(
+    r'\b(public|private|protected|static|final|synchronized|abstract|native|strictfp)\b')
+
+
+def _parse_param_list(params_str):
+    """解析 C++/Java 参数列表字符串 -> [(type, name)]；失败返回 None。"""
+    params = []
+    for part in _split_top(params_str):
+        part = re.sub(r'=.*$', '', part).strip()
+        if not part or part == 'void':
+            continue
+        p = re.sub(r'^(?:const|final)\s+', '', part)
+        m = re.match(r'^(.*?)([A-Za-z_]\w*)$', p)
+        if not m or not m.group(1).strip():
+            return None
+        params.append((m.group(1).strip(), m.group(2)))
+    return params
+
+
+_CPP_FUNC_SKIP_HEAD = re.compile(
+    r'^\s*(?:if|else|for|while|switch|catch|do|return|struct|class|enum|typedef|using|namespace|template)\b')
+
+
+def _parse_functions(lang, code):
+    """解析代码里所有顶层函数 / 方法定义（保持原始行号）。
+
+    返回 funcs 列表，每项：
+      name / ret_raw / ret_kind / params /
+      header_start（签名首行下标）/ brace_i（含 { 的行）/ end_i（配对 } 的行）
+    """
+    lines = code.split('\n')
+    funcs = []
+    state = {'block': False}
+    clean_lines = [_strip_code_line(l, state) for l in lines]
+    depth = 0
+    i = 0
+    n = len(lines)
+    while i < n:
+        clean = clean_lines[i].strip()
+        if depth > 0:
+            depth += clean.count('{') - clean.count('}')
+            i += 1
+            continue
+        if '(' in clean and not clean.startswith('#') \
+                and not _CPP_FUNC_SKIP_HEAD.match(clean):
+            start_i = i
+            acc = []
+            j = i
+            found_brace = False
+            aborted = False
+            paren = 0
+            while j < n and j < i + 10:
+                cl = clean_lines[j].strip()
+                acc.append(cl)
+                paren += cl.count('(') - cl.count(')')
+                if '{' in cl and paren <= 0:
+                    found_brace = True
+                    break
+                if ';' in cl and paren <= 0:
+                    aborted = True
+                    break
+                j += 1
+            if found_brace and not aborted:
+                header = ' '.join(acc)
+                before = header[:header.find('{')].strip()
+                m = re.match(
+                    r'^(.*?)\b([A-Za-z_]\w*)\s*\(([^()]*)\)\s*'
+                    r'(?:const\s*|override\s*|noexcept\s*|throws\s+[\w.,\s]+)?$',
+                    before)
+                if m:
+                    prefix = m.group(1).strip()
+                    fname = m.group(2)
+                    if prefix and not re.search(
+                            r'\b(if|for|while|switch|catch|return|sizeof|elif|else)\b',
+                            prefix):
+                        if lang == 'java':
+                            ret_raw = _JAVA_MODIFIERS_RE.sub('', prefix).strip()
+                        else:
+                            ret_raw = re.sub(
+                                r'\b(static|inline|constexpr|virtual|extern|const)\b',
+                                '', prefix).strip()
+                        params = _parse_param_list(m.group(3)) if ret_raw else None
+                        if ret_raw and params is not None:
+                            brace_i = start_i + len(acc) - 1
+                            d = 0
+                            started = False
+                            end_i = None
+                            for k in range(brace_i, n):
+                                cl = clean_lines[k]
+                                if k == brace_i:
+                                    pos = cl.find('{')
+                                    cl = cl[pos:] if pos >= 0 else '{' + cl
+                                for ch in cl:
+                                    if ch == '{':
+                                        d += 1
+                                        started = True
+                                    elif ch == '}':
+                                        d -= 1
+                                        if started and d == 0:
+                                            end_i = k
+                                            break
+                                if end_i is not None:
+                                    break
+                            if end_i is not None and end_i > start_i:
+                                funcs.append({
+                                    'name': fname,
+                                    'ret_raw': ret_raw,
+                                    'ret_kind': _classify_return(ret_raw),
+                                    'params': params,
+                                    'header_start': start_i,
+                                    'brace_i': brace_i,
+                                    'end_i': end_i,
+                                })
+                                i = end_i + 1
+                                continue
+        depth += clean.count('{') - clean.count('}')
+        i += 1
+    return funcs
+
+
+def _param_dump_lines(lang, params):
+    """生成打印函数参数快照的语句列表（按参数类型选择标量/数组/链表输出）。"""
+    out = []
+    if lang == 'cpp':
+        for _type, name in params:
+            kind = _classify_param(_type)
+            if kind == 'array':
+                out.append('cout << "%s="; dump_nums(%s); cout << "\\n";'
+                           % (name, name))
+            elif kind == 'll':
+                out.append('cout << "%s="; dump_ll(%s); cout << "\\n";'
+                           % (name, name))
+            else:
+                out.append('cout << "%s=" << %s << "\\n";' % (name, name))
+    else:
+        for _type, name in params:
+            kind = _classify_param(_type)
+            if kind == 'array':
+                out.append('PN("%s", %s);' % (name, name))
+            elif kind == 'll':
+                out.append('PL("%s", %s);' % (name, name))
+            else:
+                out.append('pl("%s", %s);' % (name, name))
+    return out
+
+
+def _make_call_lines(lang, fn):
+    """函数入口打印 @@CALL 块（函数名 + 定义行号 + 入口参数快照）。"""
+    name = fn['name']
+    def_line = fn['header_start'] + 1
+    dump = _param_dump_lines(lang, fn['params'])
+    if lang == 'cpp':
+        return (['cout << "@@CALL %s %d" << "\\n";' % (name, def_line)]
+                + dump + ['cout << "@@END" << "\\n";'])
+    return (['System.out.println("@@CALL %s %d");' % (name, def_line)]
+            + dump + ['System.out.println("@@END");'])
+
+
+def _make_return_lines(lang, fn, result_expr, inline=False):
+    """生成返回事件打印语句；result_expr=None 表示无返回值（void / return;）。"""
+    name = fn['name']
+    kind = fn['ret_kind']
+    dump = _param_dump_lines(lang, fn['params'])
+    if lang == 'cpp':
+        stmts = ['cout << "@@RET %s" << "\\n";' % name]
+        if result_expr is None:
+            stmts.append('cout << "@@result=" << "\\n";')
+        elif kind == 'array':
+            stmts.append('cout << "@@result="; dump_nums(%s); cout << "\\n";'
+                         % result_expr)
+        elif kind == 'll':
+            stmts.append('cout << "@@result="; dump_ll(%s); cout << "\\n";'
+                         % result_expr)
+        else:
+            stmts.append('cout << "@@result=" << %s << "\\n";' % result_expr)
+        stmts.extend(dump)
+        stmts.append('cout << "@@END" << "\\n";')
+    else:
+        stmts = ['System.out.println("@@RET %s");' % name]
+        if result_expr is None:
+            stmts.append('System.out.print("@@result="); System.out.println();')
+        elif kind == 'array':
+            stmts.append('System.out.print("@@result="); dumpNums(%s); '
+                         'System.out.println();' % result_expr)
+        elif kind == 'll':
+            stmts.append('System.out.print("@@result="); dumpLL(%s); '
+                         'System.out.println();' % result_expr)
+        else:
+            stmts.append('System.out.print("@@result="); System.out.println(%s);'
+                         % result_expr)
+        stmts.extend(dump)
+        stmts.append('System.out.println("@@END");')
+    return ' '.join(stmts) if inline else stmts
+
+
+def _ensure_java_static(line):
+    """Java 用户代码是类成员片段（无类声明）：给缺 static 的方法补 static。"""
+    if re.search(r'\bstatic\b', line.split('(')[0]):
+        return line
+    m = re.match(r'^(\s*)((?:public\s+|private\s+|protected\s+)?)(.*)$', line)
+    if not m or not m.group(3).strip():
+        return line
+    return m.group(1) + m.group(2) + 'static ' + m.group(3)
+
+
+def _split_line_comment(raw):
+    in_s = None
+    i = 0
+    n = len(raw)
+    while i < n:
+        c = raw[i]
+        if in_s:
+            if c == '\\':
+                i += 2
+                continue
+            if c == in_s:
+                in_s = None
+            i += 1
+            continue
+        if c in '"\'':
+            in_s = c
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and raw[i + 1] == '/':
+            return raw[:i], raw[i:]
+        i += 1
+    return raw, ''
+
+
+def _find_return_statements(code_part):
+    """找出一行真实代码里的 return 语句区间 [(start, end, expr)]（忽略字符串内文字）。"""
+    masked = []
+    in_s = None
+    i = 0
+    n = len(code_part)
+    while i < n:
+        c = code_part[i]
+        if in_s:
+            masked.append(' ')
+            if c == '\\' and i + 1 < n:
+                masked.append(' ')
+                i += 2
+                continue
+            if c == in_s:
+                in_s = None
+            i += 1
+            continue
+        if c in '"\'':
+            in_s = c
+            masked.append(' ')
+            i += 1
+            continue
+        masked.append(c)
+        i += 1
+    mtext = ''.join(masked)
+    out = []
+    for m in re.finditer(r'\breturn\b\s*([^;]*);', mtext):
+        expr = code_part[m.start(1):m.end(1)].strip()
+        out.append((m.start(), m.end(), expr))
+    return out
+
+
+def _rewrite_returns(lang, raw, fn):
+    """把一行里的 return 语句改写成：先打印 @@RET 事件（含返回值），再真正返回。"""
+    stripped = raw.strip()
+    if (not stripped or stripped.startswith('//') or stripped.startswith('/*')
+            or stripped.startswith('*') or stripped.startswith('#')
+            or stripped.startswith('///')):
+        return raw
+    code_part, comment = _split_line_comment(raw)
+    if not re.search(r'\breturn\b', code_part):
+        return raw
+    matches = _find_return_statements(code_part)
+    if not matches:
+        return raw
+    new_code = code_part
+    for start, end, expr in reversed(matches):
+        if not expr:
+            emit = _make_return_lines(lang, fn, None, inline=True)
+            repl = '{ %s return; }' % emit
+        elif lang == 'cpp':
+            emit = _make_return_lines(lang, fn, '__rv', inline=True)
+            repl = '{ auto __rv = (%s); %s return __rv; }' % (expr, emit)
+        else:
+            ret_t = (fn.get('ret_raw') or 'int').strip()
+            emit = _make_return_lines(lang, fn, '__rv', inline=True)
+            repl = '{ %s __rv = (%s); %s return __rv; }' % (ret_t, expr, emit)
+        new_code = new_code[:start] + repl + new_code[end:]
+    return new_code + comment
+
+
+def _instrument_function(lang, fn, lines):
+    """插桩单个函数：入口 @@CALL + 逐行 @@STEP + return/兜底 @@RET。"""
+    body_lines = []
+    for idx in range(fn['brace_i'] + 1, fn['end_i']):
+        body_lines.append(_rewrite_returns(lang, lines[idx], fn))
+    first_body_lineno = fn['brace_i'] + 2
+    instrumented = _instrument_body(lang, body_lines, first_body_lineno,
+                                    fn['params'])
+    head = list(lines[fn['header_start']:fn['brace_i'] + 1])
+    if lang == 'java':
+        head[0] = _ensure_java_static(head[0])
+    out = head
+    out.extend(_make_call_lines(lang, fn))
+    out.extend(instrumented)
+    body_text = '\n'.join(lines[fn['brace_i'] + 1:fn['end_i']])
+    # void 函数且体内没有任何 return：在函数末尾补一次返回事件，避免调用栈不弹栈
+    if fn['ret_kind'] == 'void' and not re.search(r'\breturn\b', body_text):
+        out.extend(_make_return_lines(lang, fn, None))
+    out.append(lines[fn['end_i']])
+    return out
+
+
 def generate_native_program(lang, code):
     """把用户 C++/Java 代码包装成可逐步回放的完整程序。
 
+    追踪所有用户定义的函数（solve + 辅助函数/递归）：
+      * 入口输出 @@CALL 函数名 定义行号 + 参数快照；
+      * 每条语句前输出 @@STEP 显示行号 + 当前函数参数快照；
+      * return 处输出 @@RET 函数名 + 返回值 + 参数快照（void 隐式返回同样处理）；
+      * main 调用 solve 后输出 @@DONE result=...。
     返回 (source, error)；error 为 None 表示成功。
     """
-    sig, err = _parse_signature(lang, code)
-    if err:
-        return None, err
-    sig_i, brace_i, end_i, ret_type, params = sig
+    funcs = _parse_functions(lang, code)
+    solve_fn = next((f for f in funcs if f['name'] == 'solve'), None)
+    if solve_fn is None:
+        return None, '代码里没有定义 solve 函数'
 
     lines = code.split('\n')
-    body_lines = lines[brace_i + 1:end_i]
-    first_lineno = brace_i + 2          # 1-based：body 第一行在编辑器中的行号
-    instrumented = _instrument_body(lang, body_lines, first_lineno, params)
+    out = []
+    pos = 0
+    for fn in sorted(funcs, key=lambda f: f['header_start']):
+        if fn['header_start'] < pos:
+            continue
+        out.extend(lines[pos:fn['header_start']])
+        out.extend(_instrument_function(lang, fn, lines))
+        pos = fn['end_i'] + 1
+    out.extend(lines[pos:])
+    user_part = '\n'.join(out)
 
-    # 组装：solve 前原样 + 插桩 solve + solve 后原样
-    prefix = '\n'.join(lines[:sig_i])
-    suffix = '\n'.join(lines[end_i + 1:])
-    sig_line = lines[sig_i]
-    if lang == 'java' and 'static' not in sig_line.split('(')[0]:
-        sig_line = re.sub(r'^(\s*)([\w\[\]]+\s+solve\s*\()',
-                          r'\1static \2', sig_line)
-    solve_block = []
-    if brace_i == sig_i:
-        # { 与签名同行，签名行本身已含 {
-        solve_block.append(sig_line)
-    else:
-        brace_line = lines[brace_i]
-        solve_block.append(sig_line)
-        solve_block.append(brace_line[:brace_line.find('{') + 1])
-    solve_block.extend(instrumented)
-    solve_block.append('}')
-    solve_part = '\n'.join(solve_block)
+    params = solve_fn['params']
+    ret_kind = solve_fn['ret_kind']
 
     # preamble：避免与用户定义的 ListNode / build_list 重复
     if lang == 'cpp':
@@ -2041,14 +2763,8 @@ def generate_native_program(lang, code):
                 '    for (int x : v) { cur->next = new ListNode(x); cur = cur->next; }\n'
                 '    return dummy.next;\n'
                 '}\n', '')
-        main = _gen_cpp_main(params, _classify_return(ret_type))
-        parts = [pre]
-        if prefix.strip():
-            parts.append(prefix + '\n')
-        parts.append(solve_part + '\n')
-        if suffix.strip():
-            parts.append(suffix + '\n')
-        parts.append(main)
+        main = _gen_cpp_main(params, ret_kind)
+        parts = [pre, user_part + '\n', main]
     else:
         pre = _JAVA_PROGRAM_PRE
         if 'class ListNode' in code or 'struct ListNode' in code:
@@ -2063,14 +2779,8 @@ def generate_native_program(lang, code):
                 '        for (int x : v) { cur.next = new ListNode(x); cur = cur.next; }\n'
                 '        return dummy.next;\n'
                 '    }\n', '')
-        main = _gen_java_main(params, _classify_return(ret_type))
-        parts = [pre]
-        if prefix.strip():
-            parts.append(prefix + '\n')
-        parts.append(solve_part + '\n')
-        if suffix.strip():
-            parts.append(suffix + '\n')
-        parts.append(main)
+        main = _gen_java_main(params, ret_kind)
+        parts = [pre, user_part + '\n', main]
     return '\n'.join(parts), None
 
 
@@ -2174,7 +2884,16 @@ class NativeStepper:
         mode = None
         lineno = 0
         done_text = ''
+        result_text = ''
+        pending_func = ''
+        pending_line = 0
         kv_lines = []
+        call_stack = []
+
+        def stack_snap():
+            return [{'func': f['func'], 'args': dict(f['args']),
+                     'lineno': f.get('lineno', 0)} for f in call_stack]
+
         try:
             for line in proc.stdout:
                 if self.stop_flag.is_set():
@@ -2184,23 +2903,73 @@ class NativeStepper:
                 line = line.rstrip('\r\n')
                 if line.startswith('@@STEP '):
                     mode = 'step'
-                    lineno = int(line[len('@@STEP '):].strip())
+                    try:
+                        lineno = int(line[len('@@STEP '):].strip())
+                    except ValueError:
+                        lineno = 0
+                    kv_lines = []
+                elif line.startswith('@@CALL'):
+                    mode = 'call'
+                    parts = line[len('@@CALL'):].strip().split()
+                    pending_func = parts[0] if parts else '?'
+                    try:
+                        pending_line = int(parts[1]) if len(parts) > 1 else 0
+                    except ValueError:
+                        pending_line = 0
+                    kv_lines = []
+                elif line.startswith('@@RET'):
+                    mode = 'ret'
+                    pending_func = line[len('@@RET'):].strip() or '?'
+                    result_text = ''
                     kv_lines = []
                 elif line.startswith('@@DONE'):
                     mode = 'done'
                     done_text = line[len('@@DONE '):].strip() \
                         if len(line) > len('@@DONE ') else ''
                     kv_lines = []
+                elif line.startswith('@@result='):
+                    result_text = line[len('@@result='):]
                 elif line == '@@END':
+                    vars_ = self._parse_vars(kv_lines)
                     if mode == 'step':
-                        self.q.put({'type': 'line', 'lineno': lineno,
-                                    'vars': self._parse_vars(kv_lines)})
+                        evt = {'type': 'line', 'lineno': lineno, 'vars': vars_}
+                        if call_stack:
+                            evt['call_stack'] = stack_snap()
+                        self.q.put(evt)
+                    elif mode == 'call':
+                        call_stack.append({'func': pending_func,
+                                           'args': vars_,
+                                           'lineno': pending_line})
+                        self.q.put({'type': 'call',
+                                    'func': pending_func,
+                                    'lineno': pending_line,
+                                    'args': vars_,
+                                    'vars': dict(vars_),
+                                    'call_stack': stack_snap()})
+                    elif mode == 'ret':
+                        popped = None
+                        if call_stack:
+                            idx = len(call_stack) - 1
+                            while idx >= 0 and call_stack[idx]['func'] != pending_func:
+                                idx -= 1
+                            if idx < 0:
+                                idx = len(call_stack) - 1
+                            popped = call_stack.pop(idx)
+                        result = self._parse_result_text(result_text)
+                        self.q.put({'type': 'return',
+                                    'func': pending_func,
+                                    'lineno': popped.get('lineno', 0) if popped else 0,
+                                    'result': result,
+                                    'result_text': fmt_value(result),
+                                    'vars': vars_,
+                                    'call_stack': stack_snap()})
                     elif mode == 'done':
                         self.q.put({'type': 'done',
                                     'result': self._parse_result(done_text),
-                                    'vars': self._parse_vars(kv_lines)})
+                                    'vars': vars_})
                     mode = None
                     kv_lines = []
+                    result_text = ''
                 else:
                     kv_lines.append(line)
             proc.wait(timeout=10)
@@ -2217,6 +2986,30 @@ class NativeStepper:
             else:
                 self.q.put({'type': 'error', 'message': '运行失败：%s' % e})
             self._kill_proc()
+
+    def _parse_result_text(self, text):
+        """解析 @@result= 后的返回值文本（标量 / 数组 / 链表）。"""
+        text = (text or '').strip()
+        if not text:
+            return None
+        if text.startswith('<LL>'):
+            return self._parse_ll('result', text[4:])
+        if text.startswith('[') and text.endswith(']'):
+            inner = text[1:-1].strip()
+            if not inner:
+                return []
+            try:
+                return [int(x) for x in inner.split(',')]
+            except ValueError:
+                return [x.strip() for x in inner.split(',')]
+        try:
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            return float(text)
+        except ValueError:
+            return text
 
     def _parse_vars(self, kv_lines):
         vars_ = {}
@@ -2323,6 +3116,17 @@ def get_stack(vars_):
 def fmt_value(v):
     if isinstance(v, dict) and v.get('__kind__') == 'linked_list':
         return ' -> '.join(map(str, v.get('values', []))) + ' -> None'
+    if isinstance(v, dict) and v.get('__kind__') == 'binary_tree':
+        stack = [v.get('root')]
+        count = 0
+        while stack:
+            node = stack.pop()
+            if not node:
+                continue
+            count += 1
+            stack.append(node.get('left'))
+            stack.append(node.get('right'))
+        return '<二叉树：%d 个节点>' % count
     if isinstance(v, list):
         if len(v) > 12:
             return '[' + ', '.join(map(str, v[:12])) + ', ...]'
@@ -2379,7 +3183,9 @@ def _ll_single_state(ll, vars_):
     def key_of(item):
         name, info = item
         rank = 0 if name == 'head' else 1 if name == 'dummy' else 2
-        return (rank, -len(info.get('values', [])))
+        # 优先显示节点最多的那条链（如合并链表时 dummy 链才是完整结果），
+        # 同样长度再按 head / dummy / 其它 优先，避免只剩 head 末尾一个节点时画布只看得到单节点
+        return (-len(info.get('values', [])), rank)
     main_name, main_info = min(ll.items(), key=key_of)
     ids = main_info.get('ids', [])
     chain = {'name': main_name, 'values': main_info.get('values', []),
@@ -2455,8 +3261,81 @@ def _array_range_highlight(vars_, arr, highlight):
     return sorted(hl)
 
 
-def build_render_state(vars_, highlight=()):
-    """把变量快照转成前端可直接绘制的纯数据（Web 版渲染用）。"""
+def get_tree(vars_):
+    """识别二叉树变量（序列化后 __kind__ = 'binary_tree'），优先 root。"""
+    for name in ('root', 'tree', 'node', 'head'):
+        v = vars_.get(name)
+        if isinstance(v, dict) and v.get('__kind__') == 'binary_tree':
+            return name, v
+    for name, v in vars_.items():
+        if isinstance(v, dict) and v.get('__kind__') == 'binary_tree':
+            return name, v
+    return None, None
+
+
+def tree_layout(tree):
+    """二叉树布局：中序遍历分配横坐标（任意形状都不重叠），纵坐标 = 深度。
+
+    这是各家二叉树绘制工具通用的 in-order-x / depth-y 做法，
+    比按 hgap/2 逐层缩窄的老画法更适合非满二叉树与斜树。
+    返回 (nodes, edges)：nodes = [{id, val, x, y}]，edges = [{from, to}]。
+    """
+    root = tree.get('root') if isinstance(tree, dict) else None
+    if not root:
+        return [], []
+
+    nodes = []
+    seq = [0]
+
+    def walk(node, depth):
+        if not node:
+            return
+        walk(node.get('left'), depth + 1)
+        nodes.append({'id': node['id'], 'val': node.get('val'),
+                      'x': seq[0], 'y': depth})
+        seq[0] += 1
+        walk(node.get('right'), depth + 1)
+
+    walk(root, 0)
+
+    edges = []
+    seen = set()
+
+    def collect(node):
+        if not node or node['id'] in seen:
+            return
+        seen.add(node['id'])
+        for side in ('left', 'right'):
+            child = node.get(side)
+            if child:
+                edges.append({'from': node['id'], 'to': child['id']})
+                collect(child)
+
+    collect(root)
+    return nodes, edges
+
+
+def build_render_state(vars_, highlight=(), result=None):
+    """把变量快照转成前端可直接绘制的纯数据（Web 版渲染用）。
+
+    result：可选，done 事件的返回值。返回链表时优先展示完整的返回链表
+    （如合并有序链表返回 dummy.next，而栈帧里的 head 可能只剩末尾节点）。
+    """
+    if isinstance(result, dict) and result.get('__kind__') == 'linked_list':
+        values = result.get('values', [])
+        chain = {'name': 'result', 'values': values,
+                 'ids': result.get('ids', []),
+                 'cycle_to': result.get('cycle_to')}
+        pointers = []
+        if values:
+            pointers.append({'name': 'result', 'chain': 'result', 'index': 0,
+                             'color': LL_POINTER_COLORS.get('result', '#26a69a')})
+        return {'kind': 'linked_list', 'chains': [chain],
+                'pointers': pointers, 'float_lines': []}
+    if isinstance(result, dict) and result.get('__kind__') == 'binary_tree':
+        nodes, edges = tree_layout(result)
+        return {'kind': 'binary_tree', 'name': 'result',
+                'nodes': nodes, 'edges': edges, 'highlight': []}
     ll = {k: v for k, v in vars_.items()
           if isinstance(v, dict) and v.get('__kind__') == 'linked_list'}
     if ll:
@@ -2466,8 +3345,25 @@ def build_render_state(vars_, highlight=()):
             return _ll_two_state(ll, vars_, ['head', 'head2'])
         return _ll_single_state(ll, vars_)
 
+    tree_name, tree = get_tree(vars_)
+    if tree is not None:
+        nodes, edges = tree_layout(tree)
+        # 当前节点（node / cur 指向的子树根）按值高亮；节点值重复时可能多点高亮
+        cur = vars_.get('node') or vars_.get('cur')
+        hl = []
+        if (isinstance(cur, dict) and cur.get('__kind__') == 'binary_tree'
+                and cur.get('root')):
+            hl = [cur['root'].get('val')]
+        return {'kind': 'binary_tree', 'name': tree_name,
+                'nodes': nodes, 'edges': edges, 'highlight': hl}
+
     stack_name, stack = get_stack(vars_)
     arr_name, arr = get_array(vars_)
+    if arr is None and isinstance(result, list) and result \
+            and all(isinstance(x, (int, float)) for x in result):
+        # 返回新数组而变量里没有数组可画时，直接画返回值
+        return {'kind': 'array', 'arr': result, 'arr_name': 'result',
+                'pointers': [], 'highlight': []}
     if stack is not None:
         if arr is not None and arr_name != stack_name:
             return {'kind': 'array_stack', 'arr': arr, 'arr_name': arr_name,
@@ -2588,6 +3484,16 @@ class ArrayView:
             self._render_linked_list(ll, vars_, w, h, highlight)
             return
 
+        tree_name, tree = get_tree(vars_)
+        if tree is not None:
+            cur = vars_.get('node') or vars_.get('cur')
+            hl = []
+            if (isinstance(cur, dict) and cur.get('__kind__') == 'binary_tree'
+                    and cur.get('root')):
+                hl = [cur['root'].get('val')]
+            self._render_tree(tree, w, h, hl)
+            return
+
         stack_name, stack = get_stack(vars_)
         arr_name, arr = get_array(vars_)
         if stack is not None:
@@ -2612,6 +3518,44 @@ class ArrayView:
             c.create_text(w // 2, h // 2,
                           text='当前没有可绘制的数组 / 链表 / 栈',
                           font=('Microsoft YaHei UI', 14), fill='#78909c')
+
+    # ---------------- 二叉树 ----------------
+
+    def _render_tree(self, tree, w, h, highlight=()):
+        """按 tree_layout 的中序横坐标 + 深度纵坐标画节点与边。"""
+        c = self.canvas
+        nodes, edges = tree_layout(tree)
+        if not nodes:
+            c.create_text(w // 2, h // 2, text='空树',
+                          font=('Microsoft YaHei UI', 14), fill='#78909c')
+            return
+
+        max_x = max(n['x'] for n in nodes)
+        max_y = max(n['y'] for n in nodes)
+        margin = 44
+        col_w = (w - 2 * margin) / max(1, max_x + 1)
+        row_h = min(86, (h - 2 * margin) / max(1, max_y + 1))
+        pos = {}
+        for n in nodes:
+            pos[n['id']] = (margin + (n['x'] + 0.5) * col_w,
+                            margin + n['y'] * row_h + 18)
+
+        r = 18
+        for e in edges:
+            if e['from'] not in pos or e['to'] not in pos:
+                continue
+            x1, y1 = pos[e['from']]
+            x2, y2 = pos[e['to']]
+            c.create_line(x1, y1 + r, x2, y2 - r, fill='#b0bec5', width=2)
+
+        for n in nodes:
+            x, y = pos[n['id']]
+            hot = n['val'] in highlight
+            c.create_oval(x - r, y - r, x + r, y + r,
+                          fill='#fff3cd' if hot else '#e3f2fd',
+                          outline='#e0a800' if hot else '#1e88e5', width=2)
+            c.create_text(x, y, text=str(n['val']),
+                          font=('Consolas', 12, 'bold'), fill='#0d47a1')
 
     # ---------------- 栈 ----------------
 
@@ -3551,6 +4495,10 @@ class App:
 
 
 def main():
+    if tk is None:
+        print('未检测到 tkinter，无法启动 tkinter 桌面版；'
+              '请改用 Electron 版（npm run dev）或安装带 tkinter 的 Python。')
+        return
     root = tk.Tk()
     app = App(root)
     root.protocol('WM_DELETE_WINDOW', app.on_close)

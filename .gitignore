@@ -3,3 +3,8 @@ __pycache__/
 build/
 dist/
 .reasonix/
+node_modules/
+release/
+smoke-shot*.png
+.workbuddy/
+

@@ -1,0 +1,61 @@
+{
+  "name": "algo-viz-desktop",
+  "version": "2.0.0",
+  "private": true,
+  "description": "算法可视化桌面应用（Vue 3 + Electron + Element Plus）",
+  "author": "algo-viz",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "npm run build && node scripts/run-electron.mjs",
+    "electron": "node scripts/run-electron.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "electron": "33.4.11",
+    "electron-builder": "^26.18.0",
+    "element-plus": "^2.14.10",
+    "vite": "^8.4.4",
+    "vue": "^3.5.48"
+  },
+  "build": {
+    "appId": "com.algoviz.desktop",
+    "productName": "算法可视化",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "algo_viz.py",
+        "to": "engine/algo_viz.py"
+      },
+      {
+        "from": "web_server.py",
+        "to": "engine/web_server.py"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "artifactName": "AlgoViz-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "AlgoViz-Setup-${version}.${ext}"
+    }
+  }
+}
