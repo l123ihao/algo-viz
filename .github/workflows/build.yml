@@ -56,7 +56,7 @@ jobs:
           name: algo-viz-windows
           path: |
             release/*.exe
-            release/*.yml
+            release/latest*.yml
 
       - name: Release
         uses: softprops/action-gh-release@v2
@@ -64,5 +64,5 @@ jobs:
         with:
           files: |
             release/*.exe
-            release/*.yml
+            release/latest*.yml
           generate_release_notes: true
