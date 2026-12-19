@@ -38,6 +38,9 @@ jobs:
 
       - name: Backend smoke tests (Python / C++ fallback / Java native)
         run: python smoke_test_web.py
+        env:
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: utf-8
 
       - name: Build Vue frontend
         run: npm run build

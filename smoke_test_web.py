@@ -26,6 +26,13 @@ import threading
 import urllib.request
 from http.server import ThreadingHTTPServer
 
+# Windows 控制台/CI 可能是 cp1252，强制 stdout/stderr 用 UTF-8 避免中文输出报错
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 import web_server
 
 PORT = 8799
